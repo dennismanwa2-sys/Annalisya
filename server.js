@@ -50,11 +50,38 @@ const oauth2Client = new google.auth.OAuth2(
   process.env.GOOGLE_REDIRECT_URI
 );
 
-if (fs.existsSync("google-token.json")) {
-  const savedToken = JSON.parse(fs.readFileSync("google-token.json"));
-  oauth2Client.setCredentials(savedToken);
-  console.log("Loaded saved Google token.");
+// When Google refreshes the token, save the new version to Supabase
+oauth2Client.on("tokens", async (tokens) => {
+  try {
+    const merged = { ...oauth2Client.credentials, ...tokens };
+    await supabase
+      .from("google_tokens")
+      .upsert({ id: 1, token: merged, updated_at: new Date().toISOString() });
+    console.log("Refreshed Google token saved.");
+  } catch (err) {
+    console.log("Could not save refreshed token:", err.message);
+  }
+});
+
+// Load the Google token from Supabase on startup
+async function loadGoogleToken() {
+  try {
+    const { data, error } = await supabase
+      .from("google_tokens")
+      .select("token")
+      .eq("id", 1)
+      .single();
+    if (data && data.token) {
+      oauth2Client.setCredentials(data.token);
+      console.log("Loaded Google token from Supabase.");
+    } else {
+      console.log("No saved Google token found.");
+    }
+  } catch (err) {
+    console.log("Could not load Google token:", err.message);
+  }
 }
+loadGoogleToken();
 
 const SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
@@ -76,8 +103,10 @@ app.get("/oauth2callback", async (req, res) => {
     const { code } = req.query;
     const { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
-    fs.writeFileSync("google-token.json", JSON.stringify(tokens));
-    console.log("Google token saved!");
+    await supabase
+      .from("google_tokens")
+      .upsert({ id: 1, token: tokens, updated_at: new Date().toISOString() });
+    console.log("Google token saved to Supabase!");
     res.send("Annalisya is now connected to your Google account! You can close this tab.");
   } catch (error) {
     console.error("OAuth error:", error);
@@ -97,7 +126,7 @@ async function listEvents(timeMin, timeMax) {
     orderBy: "startTime",
     maxResults: 20
   });
-return result.data.items.map(e => ({
+  return result.data.items.map(e => ({
     id: e.id,
     summary: e.summary,
     start: e.start.dateTime || e.start.date,
@@ -117,7 +146,6 @@ async function createEvent(summary, startTime, endTime) {
   return { created: true, link: result.data.htmlLink, summary: summary };
 }
 
-// Edit an existing event (only updates the fields you pass)
 async function updateEvent(eventId, summary, startTime, endTime) {
   const patch = {};
   if (summary) patch.summary = summary;
@@ -132,7 +160,6 @@ async function updateEvent(eventId, summary, startTime, endTime) {
   return { updated: true, summary: result.data.summary, link: result.data.htmlLink };
 }
 
-// Delete an event
 async function deleteEvent(eventId) {
   await calendar.events.delete({
     calendarId: "primary",
@@ -148,7 +175,7 @@ async function searchEmails(query, maxResults) {
   const list = await gmail.users.messages.list({
     userId: "me",
     q: query,
-maxResults: maxResults || 10
+    maxResults: maxResults || 10
   });
 
   if (!list.data.messages) return [];
@@ -166,7 +193,7 @@ maxResults: maxResults || 10
       const h = headers.find(h => h.name === name);
       return h ? h.value : "";
     };
-results.push({
+    results.push({
       id: msg.id,
       from: getHeader("From"),
       subject: getHeader("Subject"),
@@ -177,7 +204,6 @@ results.push({
   return results;
 }
 
-// Read the full body of a single email by its ID
 async function readEmail(messageId) {
   const full = await gmail.users.messages.get({
     userId: "me",
@@ -191,7 +217,6 @@ async function readEmail(messageId) {
     return h ? h.value : "";
   };
 
-  // Emails can be plain text, HTML, or multipart — dig out the text
   function extractBody(payload) {
     if (payload.body && payload.body.data) {
       return Buffer.from(payload.body.data, "base64").toString("utf-8");
@@ -202,7 +227,6 @@ async function readEmail(messageId) {
           return Buffer.from(part.body.data, "base64").toString("utf-8");
         }
       }
-      // fall back to first part with any body
       for (const part of payload.parts) {
         const nested = extractBody(part);
         if (nested) return nested;
@@ -222,9 +246,7 @@ async function readEmail(messageId) {
   };
 }
 
-// Send an email
 async function sendEmail(to, subject, body) {
-  // Build a raw RFC 2822 message
   const message =
     `To: ${to}\r\n` +
     `Subject: ${subject}\r\n` +
@@ -344,12 +366,12 @@ const anthropic = new Anthropic({
 // === The endpoint your browser will talk to ===
 app.post("/chat", async (req, res) => {
   try {
-    // Password gate — reject if the password doesn't match
-const clientPassword = req.headers["x-app-password"];
+    const clientPassword = req.headers["x-app-password"];
     if (clientPassword !== process.env.APP_PASSWORD) {
       return res.status(401).json({ error: "Unauthorized" });
     }
-        const { messages, system } = req.body;
+
+    const { messages, system } = req.body;
 
     const latestMessage = messages[messages.length - 1].content;
     const queryEmbedding = await getEmbedding(latestMessage);
@@ -399,20 +421,20 @@ const clientPassword = req.headers["x-app-password"];
             try {
               if (block.name === "list_events") {
                 result = await listEvents(block.input.timeMin, block.input.timeMax);
-} else if (block.name === "create_event") {
+              } else if (block.name === "create_event") {
                 result = await createEvent(block.input.summary, block.input.startTime, block.input.endTime);
               } else if (block.name === "update_event") {
                 result = await updateEvent(block.input.eventId, block.input.summary, block.input.startTime, block.input.endTime);
               } else if (block.name === "delete_event") {
                 result = await deleteEvent(block.input.eventId);
-              } else if (block.name === "search_emails") {                
+              } else if (block.name === "search_emails") {
                 result = await searchEmails(block.input.query, block.input.maxResults);
               } else if (block.name === "read_email") {
                 result = await readEmail(block.input.messageId);
               } else if (block.name === "send_email") {
                 result = await sendEmail(block.input.to, block.input.subject, block.input.body);
               } else {
-                                result = { error: "Unknown tool" };
+                result = { error: "Unknown tool" };
               }
             } catch (toolErr) {
               result = { error: toolErr.message };
