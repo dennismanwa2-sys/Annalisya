@@ -1,0 +1,10 @@
+# Secrets — never upload these
+.env
+google-token.json
+
+# Dependencies — huge, and reinstallable from package.json
+node_modules/
+
+# OS junk
+.DS_Store
+Thumbs.db
