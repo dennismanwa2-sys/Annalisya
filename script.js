@@ -3,9 +3,7 @@ const chatWindow = document.getElementById("chat-window");
 const userInput = document.getElementById("user-input");
 const sendBtn = document.getElementById("send-btn");
 
-// === Your API key (LOCAL USE ONLY — never put this online) ===
-const API_KEY = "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";
-// === Annalysia's personality and instructions ===
+// === Annalisya's personality and instructions ===
 const SYSTEM_PROMPT = `You are Annalisya, a personal AI assistant built by Dennis.
 
 About Dennis:
@@ -22,6 +20,13 @@ Your personality:
 
 When Dennis is learning something, explain the reasoning, not just the answer.`;
 
+// === Ask for the password once, when the page loads ===
+let appPassword = "";
+function askPassword() {
+  appPassword = window.prompt("Enter the password to use Annalisya:") || "";
+}
+askPassword();
+
 // === Conversation history — so Claude remembers the chat ===
 let messages = [];
 
@@ -31,27 +36,27 @@ function addMessage(text, sender) {
   bubble.classList.add("message", sender + "-message");
   bubble.textContent = text;
   chatWindow.appendChild(bubble);
-  chatWindow.scrollTop = chatWindow.scrollHeight; // auto-scroll to newest
+  chatWindow.scrollTop = chatWindow.scrollHeight;
   return bubble;
 }
 
 // === The main function: runs when you hit Send ===
 async function sendMessage() {
   const text = userInput.value.trim();
-  if (!text) return; // ignore empty messages
+  if (!text) return;
 
-  addMessage(text, "user");        // show your message
-  messages.push({ role: "user", content: text }); // save it to history
-  userInput.value = "";            // clear the input box
+  addMessage(text, "user");
+  messages.push({ role: "user", content: text });
+  userInput.value = "";
 
-  const thinking = addMessage("...", "assistant"); // placeholder bubble
+  const thinking = addMessage("...", "assistant");
 
   try {
-    
-const response = await fetch("http://localhost:3000/chat", {
+    const response = await fetch("/chat", {
       method: "POST",
       headers: {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "x-app-password": appPassword
       },
       body: JSON.stringify({
         system: SYSTEM_PROMPT,
@@ -59,15 +64,21 @@ const response = await fetch("http://localhost:3000/chat", {
       })
     });
 
+    if (response.status === 401) {
+      thinking.textContent = "Wrong password. Refresh the page and try again.";
+      askPassword();
+      return;
+    }
 
     const data = await response.json();
-    console.log("API response:", data);
-const reply = data.content
+
+    const reply = data.content
       .filter(block => block.type === "text")
       .map(block => block.text)
-      .join("\n");    
-    thinking.textContent = reply; // replace "..." with real reply
-    messages.push({ role: "assistant", content: reply }); // save to history
+      .join("\n");
+
+    thinking.textContent = reply || "(no response)";
+    messages.push({ role: "assistant", content: reply });
   } catch (error) {
     thinking.textContent = "Error: " + error.message;
     console.error(error);
@@ -77,7 +88,7 @@ const reply = data.content
 // === Listen for the Send button click ===
 sendBtn.addEventListener("click", sendMessage);
 
-// === Bonus: let Enter key send too ===
+// === Enter key sends too ===
 userInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();

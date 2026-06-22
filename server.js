@@ -344,7 +344,12 @@ const anthropic = new Anthropic({
 // === The endpoint your browser will talk to ===
 app.post("/chat", async (req, res) => {
   try {
-    const { messages, system } = req.body;
+    // Password gate — reject if the password doesn't match
+const clientPassword = req.headers["x-app-password"];
+    if (clientPassword !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+        const { messages, system } = req.body;
 
     const latestMessage = messages[messages.length - 1].content;
     const queryEmbedding = await getEmbedding(latestMessage);
@@ -483,7 +488,7 @@ Output rules (follow exactly):
 });
 
 // === Start the server ===
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Annalisya server running at http://localhost:${PORT}`);
 });
