@@ -115,22 +115,10 @@ app.get("/oauth2callback", async (req, res) => {
     }
 
     console.log("Google token saved to Supabase! Rows:", JSON.stringify(data));
-res.send("CONNECTED v2 — token save attempted. You can close this tab.");  } catch (error) {
+res.send("Annalisya is now connected to your Google account! You can close this tab.");
     console.error("OAuth error:", error);
     res.send("Authorization failed: " + error.message);
   }
-});
-
-// Temporary test: can the server write to google_tokens at all?
-app.get("/testsave", async (req, res) => {
-  const { data, error } = await supabase
-    .from("google_tokens")
-    .upsert({ id: 1, token: { test: "hello" }, updated_at: new Date().toISOString() })
-    .select();
-  if (error) {
-    return res.send("WRITE FAILED: " + JSON.stringify(error));
-  }
-  res.send("WRITE OK: " + JSON.stringify(data));
 });
 
 // === Calendar helper functions ===
