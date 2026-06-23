@@ -122,6 +122,19 @@ app.get("/oauth2callback", async (req, res) => {
   }
 });
 
+
+// Temporary test: can the server write to google_tokens at all?
+app.get("/testsave", async (req, res) => {
+  const { data, error } = await supabase
+    .from("google_tokens")
+    .upsert({ id: 1, token: { test: "hello" }, updated_at: new Date().toISOString() })
+    .select();
+  if (error) {
+    return res.send("WRITE FAILED: " + JSON.stringify(error));
+  }
+  res.send("WRITE OK: " + JSON.stringify(data));
+});
+
 // === Calendar helper functions ===
 const calendar = google.calendar({ version: "v3", auth: oauth2Client });
 
