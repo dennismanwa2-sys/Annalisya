@@ -103,10 +103,18 @@ app.get("/oauth2callback", async (req, res) => {
     const { code } = req.query;
     const { tokens } = await oauth2Client.getToken(code);
     oauth2Client.setCredentials(tokens);
-    await supabase
+
+    const { data, error } = await supabase
       .from("google_tokens")
-      .upsert({ id: 1, token: tokens, updated_at: new Date().toISOString() });
-    console.log("Google token saved to Supabase!");
+      .upsert({ id: 1, token: tokens, updated_at: new Date().toISOString() })
+      .select();
+
+    if (error) {
+      console.log("TOKEN SAVE FAILED:", JSON.stringify(error));
+      return res.send("Connected to Google, but saving the token failed: " + error.message);
+    }
+
+    console.log("Google token saved to Supabase! Rows:", JSON.stringify(data));
     res.send("Annalisya is now connected to your Google account! You can close this tab.");
   } catch (error) {
     console.error("OAuth error:", error);
