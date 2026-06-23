@@ -122,7 +122,6 @@ app.get("/oauth2callback", async (req, res) => {
   }
 });
 
-
 // Temporary test: can the server write to google_tokens at all?
 app.get("/testsave", async (req, res) => {
   const { data, error } = await supabase
