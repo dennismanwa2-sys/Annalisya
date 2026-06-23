@@ -115,8 +115,7 @@ app.get("/oauth2callback", async (req, res) => {
     }
 
     console.log("Google token saved to Supabase! Rows:", JSON.stringify(data));
-    res.send("Annalisya is now connected to your Google account! You can close this tab.");
-  } catch (error) {
+res.send("CONNECTED v2 — token save attempted. You can close this tab.");  } catch (error) {
     console.error("OAuth error:", error);
     res.send("Authorization failed: " + error.message);
   }
