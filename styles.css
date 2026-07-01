@@ -88,3 +88,82 @@ body {
 #send-btn:hover {
   background-color: #1d4ed8;
 }
+
+#topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#view-toggle {
+  display: flex;
+  gap: 4px;
+  background-color: #1a1a1a;
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.tab {
+  background: transparent;
+  color: #888;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.tab.active {
+  background-color: #2563eb;
+  color: white;
+}
+
+#chat-view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#brain-view {
+  flex: 1;
+  min-height: 0;
+}
+
+#brain-container {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at center, #0a0a1a 0%, #000000 100%);
+}
+
+/* When brain view is hidden, make sure it can't block clicks */
+#brain-view[style*="display: none"] {
+  pointer-events: none;
+}
+
+/* Keep the brain canvas contained */
+#brain-container canvas {
+  display: block;
+}
+
+#memory-popup {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: rgba(37, 99, 235, 0.95);
+  color: white;
+  padding: 12px 20px;
+  border-radius: 12px;
+  font-size: 15px;
+  max-width: 80%;
+  text-align: center;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  display: none;
+  z-index: 10;
+}
+
+#brain-view {
+  position: relative;
+}

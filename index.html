@@ -3,29 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Annalysia</title>
+  <title>Annalisya</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app">
     <header id="topbar">
       <h1>Annalisya</h1>
+      <div id="view-toggle">
+        <button id="chat-tab" class="tab active">Chat</button>
+        <button id="brain-tab" class="tab">Brain</button>
+      </div>
     </header>
 
-    <main id="chat-window">
-      <!-- Messages will appear here, added by script.js -->
-    </main>
+    <!-- CHAT VIEW -->
+    <div id="chat-view">
+      <main id="chat-window">
+        <!-- Messages will appear here, added by script.js -->
+      </main>
 
-    <footer id="input-area">
-      <textarea
-        id="user-input"
-        placeholder="Type a message..."
-        rows="1"
-      ></textarea>
-      <button id="send-btn">Send</button>
-    </footer>
+      <footer id="input-area">
+        <textarea
+          id="user-input"
+          placeholder="Type a message..."
+          rows="1"
+        ></textarea>
+        <button id="send-btn">Send</button>
+      </footer>
+    </div>
+
+    <!-- BRAIN VIEW (hidden by default) -->
+    <div id="brain-view" style="display: none;">
+      <div id="brain-container"></div>
+    </div>
   </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="script.js"></script>
+  <script src="brain.js"></script>
 </body>
 </html>

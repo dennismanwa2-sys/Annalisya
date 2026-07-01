@@ -274,6 +274,41 @@ async function sendEmail(to, subject, body) {
   return { sent: true, to: to, subject: subject, id: result.data.id };
 }
 
+// === Weather helper (Open-Meteo — free, no API key) ===
+async function getWeather(latitude, longitude) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=3`;
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    if (!data.current) {
+      return { error: "Could not fetch weather", details: data };
+    }
+
+    const codes = {
+      0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast",
+      45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
+      61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow",
+      75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "heavy rain showers",
+      95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with hail"
+    };
+
+    return {
+      current_temp: Math.round(data.current.temperature_2m),
+      feels_like: Math.round(data.current.apparent_temperature),
+      conditions: codes[data.current.weather_code] || "unknown",
+      wind_mph: Math.round(data.current.wind_speed_10m),
+      today_high: Math.round(data.daily.temperature_2m_max[0]),
+      today_low: Math.round(data.daily.temperature_2m_min[0]),
+      rain_chance_today: data.daily.precipitation_probability_max[0] + "%"
+    };
+  } catch (err) {
+    console.log("Weather fetch failed:", err.message);
+    return { error: "Weather fetch failed: " + err.message };
+  }
+}
+
 const calendarTools = [
   {
     name: "list_events",
@@ -365,6 +400,21 @@ const gmailTools = [
   }
 ];
 
+const weatherTools = [
+  {
+    name: "get_weather",
+    description: "Get accurate current weather and forecast for a location. Use this for ANY weather question instead of web search. Dennis lives in Brooklyn Park, Minnesota (latitude 45.0941, longitude -93.3563) — use those coordinates by default unless he asks about a different place. For other cities, provide their latitude and longitude.",
+    input_schema: {
+      type: "object",
+      properties: {
+        latitude: { type: "number", description: "Latitude of the location. Default 45.0941 (Brooklyn Park, MN)." },
+        longitude: { type: "number", description: "Longitude of the location. Default -93.3563 (Brooklyn Park, MN)." }
+      },
+      required: ["latitude", "longitude"]
+    }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -385,9 +435,9 @@ app.post("/chat", async (req, res) => {
 
     let memoryText = "";
     if (queryEmbedding) {
-      const { data: memoryRows, error: matchError } = await supabase.rpc(
+const { data: memoryRows, error: matchError } = await supabase.rpc(
         "match_memories",
-        { query_embedding: queryEmbedding, match_count: 5 }
+        { query_embedding: queryEmbedding, match_count: 8, match_threshold: 0.4 }
       );
       if (matchError) console.log("Memory search error:", matchError);
 
@@ -413,7 +463,8 @@ app.post("/chat", async (req, res) => {
         tools: [
           { type: "web_search_20250305", name: "web_search" },
           ...calendarTools,
-          ...gmailTools
+          ...gmailTools,
+          ...weatherTools
         ]
       });
 
@@ -440,6 +491,8 @@ app.post("/chat", async (req, res) => {
                 result = await readEmail(block.input.messageId);
               } else if (block.name === "send_email") {
                 result = await sendEmail(block.input.to, block.input.subject, block.input.body);
+              } else if (block.name === "get_weather") {
+                result = await getWeather(block.input.latitude, block.input.longitude);
               } else {
                 result = { error: "Unknown tool" };
               }
@@ -512,6 +565,31 @@ Output rules (follow exactly):
     res.json(finalResponse);
   } catch (error) {
     console.error("Server error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// === Return saved memories for the brain visualization ===
+app.get("/memories", async (req, res) => {
+  try {
+    // Password gate (sent as a query param since this is a GET from the browser)
+    if (req.query.password !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const { data, error } = await supabase
+      .from("memories")
+      .select("id, content")
+      .order("id", { ascending: true });
+
+    if (error) {
+      console.log("Memories fetch error:", error);
+      return res.status(500).json({ error: error.message });
+    }
+
+    res.json(data || []);
+  } catch (error) {
+    console.error("Memories endpoint error:", error);
     res.status(500).json({ error: error.message });
   }
 });

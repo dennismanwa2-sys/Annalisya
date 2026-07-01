@@ -3,6 +3,35 @@ const chatWindow = document.getElementById("chat-window");
 const userInput = document.getElementById("user-input");
 const sendBtn = document.getElementById("send-btn");
 
+// === View toggle (Chat / Brain) ===
+const chatTab = document.getElementById("chat-tab");
+const brainTab = document.getElementById("brain-tab");
+const chatView = document.getElementById("chat-view");
+const brainView = document.getElementById("brain-view");
+
+brainTab.addEventListener("click", () => {
+  brainTab.classList.add("active");
+  chatTab.classList.remove("active");
+  chatView.style.display = "none";
+  brainView.style.display = "block";
+  initBrain(); // build the 3D brain the first time we open it
+});
+
+chatTab.addEventListener("click", () => {
+  chatTab.classList.add("active");
+  brainTab.classList.remove("active");
+  chatView.style.display = "flex";
+  brainView.style.display = "none";
+});
+
+brainTab.addEventListener("click", () => {
+  brainTab.classList.add("active");
+  chatTab.classList.remove("active");
+  chatView.style.display = "none";
+  brainView.style.display = "block";
+  initBrain(); // build the 3D brain the first time we open it
+});
+
 // === Annalisya's personality and instructions ===
 const SYSTEM_PROMPT = `You are Annalisya, a personal AI assistant built by Dennis.
 
