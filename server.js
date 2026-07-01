@@ -121,6 +121,341 @@ res.send("Annalisya is now connected to your Google account! You can close this 
   }
 });
 
+// === Spotify OAuth setup ===
+const SPOTIFY_SCOPES = [
+  "user-read-currently-playing",
+  "user-read-playback-state",
+  "user-modify-playback-state",
+  "user-top-read",
+  "user-library-modify",
+  "user-library-read",
+  "playlist-read-private",
+  "playlist-modify-public",
+  "playlist-modify-private"
+].join(" ");
+
+// Load saved Spotify token from Supabase on startup
+let spotifyToken = null;
+async function loadSpotifyToken() {
+  try {
+    const { data } = await supabase
+      .from("spotify_tokens")
+      .select("token")
+      .eq("id", 1)
+      .single();
+    if (data && data.token) {
+      spotifyToken = data.token;
+      console.log("Loaded Spotify token from Supabase.");
+    } else {
+      console.log("No saved Spotify token found.");
+    }
+  } catch (err) {
+    console.log("Could not load Spotify token:", err.message);
+  }
+}
+loadSpotifyToken();
+
+// Get a valid Spotify access token, refreshing if expired
+async function getSpotifyAccessToken() {
+  if (!spotifyToken) return null;
+
+  // Check if the token is still valid (expires_in is seconds from obtained_at)
+  const ageMs = Date.now() - (spotifyToken.obtained_at || 0);
+  const expiresMs = (spotifyToken.expires_in || 3600) * 1000;
+
+  // If it's still fresh (with 60s buffer), use it
+  if (ageMs < expiresMs - 60000) {
+    return spotifyToken.access_token;
+  }
+
+  // Otherwise refresh it
+  try {
+    const res = await fetch("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Authorization": "Basic " + Buffer.from(
+          process.env.SPOTIFY_CLIENT_ID + ":" + process.env.SPOTIFY_CLIENT_SECRET
+        ).toString("base64")
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: spotifyToken.refresh_token
+      })
+    });
+    const refreshed = await res.json();
+    if (refreshed.access_token) {
+      // Keep the old refresh_token if a new one isn't provided
+      spotifyToken.access_token = refreshed.access_token;
+      spotifyToken.expires_in = refreshed.expires_in;
+      spotifyToken.obtained_at = Date.now();
+      if (refreshed.refresh_token) spotifyToken.refresh_token = refreshed.refresh_token;
+
+      await supabase
+        .from("spotify_tokens")
+        .upsert({ id: 1, token: spotifyToken, updated_at: new Date().toISOString() });
+      console.log("Spotify token refreshed.");
+      return spotifyToken.access_token;
+    }
+    console.log("Spotify refresh failed:", refreshed);
+    return null;
+  } catch (err) {
+    console.log("Spotify refresh error:", err.message);
+    return null;
+  }
+}
+
+// Get what's currently playing on the user's Spotify
+async function getNowPlaying() {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  const res = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+
+  if (res.status === 204) return { playing: false, message: "Nothing is currently playing." };
+
+  const data = await res.json();
+  if (!data.item) return { playing: false, message: "Nothing is currently playing." };
+
+  return {
+    playing: data.is_playing,
+    song: data.item.name,
+    artist: data.item.artists.map(a => a.name).join(", "),
+    album: data.item.album.name
+  };
+}
+
+// Search for a track and play it
+async function playSong(query) {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  // Search for the track
+  const searchRes = await fetch(
+    "https://api.spotify.com/v1/search?q=" + encodeURIComponent(query) + "&type=track&limit=1",
+    { headers: { "Authorization": "Bearer " + accessToken } }
+  );
+  const searchData = await searchRes.json();
+
+  if (!searchData.tracks || !searchData.tracks.items.length) {
+    return { error: "Couldn't find that song on Spotify." };
+  }
+
+  const track = searchData.tracks.items[0];
+
+  // Start playback of that track
+  const playRes = await fetch("https://api.spotify.com/v1/me/player/play", {
+    method: "PUT",
+    headers: {
+      "Authorization": "Bearer " + accessToken,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ uris: [track.uri] })
+  });
+
+  if (playRes.status === 404) {
+    return { error: "No active Spotify device found. Open Spotify on a device first, then try again." };
+  }
+  if (playRes.status === 403) {
+    return { error: "Playback control requires Spotify Premium and an active device." };
+  }
+  if (playRes.status !== 204 && playRes.status !== 200) {
+    const errData = await playRes.json().catch(() => ({}));
+    return { error: "Could not start playback.", details: errData };
+  }
+
+  return {
+    playing: true,
+    song: track.name,
+    artist: track.artists.map(a => a.name).join(", ")
+  };
+}
+
+// Pause playback
+async function pausePlayback() {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  const res = await fetch("https://api.spotify.com/v1/me/player/pause", {
+    method: "PUT",
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+  if (res.status === 404) return { error: "No active device found." };
+  return { paused: true };
+}
+
+// Skip to next track
+async function skipTrack() {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  const res = await fetch("https://api.spotify.com/v1/me/player/next", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+  if (res.status === 404) return { error: "No active device found." };
+  return { skipped: true };
+}
+
+// Save the currently-playing song to Liked Songs
+async function likeSong() {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  // Find what's playing to get its id
+  const npRes = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+  if (npRes.status === 204) return { error: "Nothing is currently playing to like." };
+  const npData = await npRes.json();
+  if (!npData.item) return { error: "Nothing is currently playing to like." };
+
+  const trackId = npData.item.id;
+  await fetch("https://api.spotify.com/v1/me/tracks?ids=" + trackId, {
+    method: "PUT",
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+
+  return { liked: true, song: npData.item.name, artist: npData.item.artists.map(a => a.name).join(", ") };
+}
+
+// Find a playlist by name, return its id
+async function findPlaylist(name) {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return null;
+
+  const res = await fetch("https://api.spotify.com/v1/me/playlists?limit=50", {
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+  const data = await res.json();
+  if (!data.items) return null;
+
+  const match = data.items.find(p => p.name.toLowerCase() === name.toLowerCase())
+    || data.items.find(p => p.name.toLowerCase().includes(name.toLowerCase()));
+  return match || null;
+}
+
+// Add a song to a playlist (searches for the song, finds the playlist by name)
+async function addToPlaylist(songQuery, playlistName) {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  // Search for the track
+  const searchRes = await fetch(
+    "https://api.spotify.com/v1/search?q=" + encodeURIComponent(songQuery) + "&type=track&limit=1",
+    { headers: { "Authorization": "Bearer " + accessToken } }
+  );
+  const searchData = await searchRes.json();
+  if (!searchData.tracks || !searchData.tracks.items.length) {
+    return { error: "Couldn't find that song." };
+  }
+  const track = searchData.tracks.items[0];
+
+  // Find the playlist
+  const playlist = await findPlaylist(playlistName);
+  if (!playlist) return { error: "Couldn't find a playlist named '" + playlistName + "'." };
+
+  // Add the track
+  await fetch("https://api.spotify.com/v1/playlists/" + playlist.id + "/tracks", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + accessToken,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ uris: [track.uri] })
+  });
+
+  return {
+    added: true,
+    song: track.name,
+    artist: track.artists.map(a => a.name).join(", "),
+    playlist: playlist.name
+  };
+}
+
+// Create a new playlist
+async function createPlaylist(name) {
+  const accessToken = await getSpotifyAccessToken();
+  if (!accessToken) return { error: "Spotify not connected" };
+
+  // Need the user's id first
+  const meRes = await fetch("https://api.spotify.com/v1/me", {
+    headers: { "Authorization": "Bearer " + accessToken }
+  });
+  const me = await meRes.json();
+
+  const res = await fetch("https://api.spotify.com/v1/users/" + me.id + "/playlists", {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + accessToken,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ name: name, public: false })
+  });
+  const playlist = await res.json();
+  return { created: true, playlist: playlist.name };
+}
+
+// Step 1: start the Spotify authorize flow
+app.get("/spotify/authorize", (req, res) => {
+  const params = new URLSearchParams({
+    client_id: process.env.SPOTIFY_CLIENT_ID,
+    response_type: "code",
+    redirect_uri: process.env.SPOTIFY_REDIRECT_URI,
+    scope: SPOTIFY_SCOPES
+  });
+  res.redirect("https://accounts.spotify.com/authorize?" + params.toString());
+});
+
+// Step 2: Spotify sends you back here with a code; trade it for a token
+app.get("/spotify/callback", async (req, res) => {
+  try {
+    const { code } = req.query;
+
+    const tokenRes = await fetch("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Authorization": "Basic " + Buffer.from(
+          process.env.SPOTIFY_CLIENT_ID + ":" + process.env.SPOTIFY_CLIENT_SECRET
+        ).toString("base64")
+      },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: code,
+        redirect_uri: process.env.SPOTIFY_REDIRECT_URI
+      })
+    });
+
+    const tokens = await tokenRes.json();
+    if (tokens.error) {
+      console.log("Spotify token error:", tokens);
+      return res.send("Spotify auth failed: " + JSON.stringify(tokens));
+    }
+
+    // Save when it expires so we can refresh later
+    tokens.obtained_at = Date.now();
+    spotifyToken = tokens;
+
+    const { error } = await supabase
+      .from("spotify_tokens")
+      .upsert({ id: 1, token: tokens, updated_at: new Date().toISOString() });
+
+    if (error) {
+      console.log("Spotify token save failed:", JSON.stringify(error));
+      return res.send("Connected to Spotify, but saving failed: " + error.message);
+    }
+
+    console.log("Spotify token saved to Supabase!");
+    res.send("Annalisya is now connected to your Spotify! You can close this tab.");
+  } catch (error) {
+    console.error("Spotify callback error:", error);
+    res.send("Spotify auth failed: " + error.message);
+  }
+});
+
 // === Calendar helper functions ===
 const calendar = google.calendar({ version: "v3", auth: oauth2Client });
 
@@ -415,6 +750,67 @@ const weatherTools = [
   }
 ];
 
+const spotifyTools = [
+  {
+    name: "get_now_playing",
+    description: "Get the song currently playing on Dennis's Spotify account. Use when he asks what's playing, what song is on, or what he's listening to.",
+    input_schema: {
+      type: "object",
+      properties: {}
+    }
+  },
+  {
+    name: "play_song",
+    description: "Play a specific song on Dennis's Spotify. Requires an active Spotify device (his phone or computer's Spotify app must be open). Use when he asks to play a song, artist, or track.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "The song and/or artist to play, e.g. 'Blinding Lights The Weeknd'." }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "pause_playback",
+    description: "Pause Dennis's Spotify playback.",
+    input_schema: { type: "object", properties: {} }
+  },
+  {
+    name: "skip_track",
+    description: "Skip to the next track on Dennis's Spotify.",
+    input_schema: { type: "object", properties: {} }
+  }
+  ,
+  {
+    name: "like_song",
+    description: "Save/like the currently-playing song to Dennis's Liked Songs. Use when he says to like, save, or add the current song to his library.",
+    input_schema: { type: "object", properties: {} }
+  },
+  {
+    name: "add_to_playlist",
+    description: "Add a song to one of Dennis's playlists. Use when he asks to add a song to a named playlist.",
+    input_schema: {
+      type: "object",
+      properties: {
+        songQuery: { type: "string", description: "The song to add, e.g. 'Blinding Lights The Weeknd'." },
+        playlistName: { type: "string", description: "The name of the playlist to add it to." }
+      },
+      required: ["songQuery", "playlistName"]
+    }
+  },
+  {
+    name: "create_playlist",
+    description: "Create a new playlist on Dennis's Spotify.",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Name for the new playlist." }
+      },
+      required: ["name"]
+    }
+  }
+];
+        
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -464,7 +860,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           { type: "web_search_20250305", name: "web_search" },
           ...calendarTools,
           ...gmailTools,
-          ...weatherTools
+          ...weatherTools,
+          ...spotifyTools
         ]
       });
 
@@ -477,7 +874,7 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
             console.log("Claude is calling tool:", block.name, block.input);
             let result;
             try {
-              if (block.name === "list_events") {
+if (block.name === "list_events") {
                 result = await listEvents(block.input.timeMin, block.input.timeMax);
               } else if (block.name === "create_event") {
                 result = await createEvent(block.input.summary, block.input.startTime, block.input.endTime);
@@ -493,6 +890,20 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
                 result = await sendEmail(block.input.to, block.input.subject, block.input.body);
               } else if (block.name === "get_weather") {
                 result = await getWeather(block.input.latitude, block.input.longitude);
+              } else if (block.name === "get_now_playing") {
+                result = await getNowPlaying();
+              } else if (block.name === "play_song") {
+                result = await playSong(block.input.query);
+              } else if (block.name === "pause_playback") {
+                result = await pausePlayback();
+              } else if (block.name === "skip_track") {
+                result = await skipTrack();
+              } else if (block.name === "like_song") {
+                result = await likeSong();
+              } else if (block.name === "add_to_playlist") {
+                result = await addToPlaylist(block.input.songQuery, block.input.playlistName);
+              } else if (block.name === "create_playlist") {
+                result = await createPlaylist(block.input.name);
               } else {
                 result = { error: "Unknown tool" };
               }
