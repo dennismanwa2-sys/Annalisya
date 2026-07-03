@@ -644,6 +644,68 @@ async function getWeather(latitude, longitude) {
   }
 }
 
+// === Document RAG functions ===
+
+// Search document chunks relevant to a question
+async function searchDocuments(query) {
+  const queryEmbedding = await getEmbedding(query);
+  if (!queryEmbedding) return { error: "Could not process query" };
+
+  const { data, error } = await supabase.rpc("match_documents", {
+    query_embedding: queryEmbedding,
+    match_count: 6,
+    match_threshold: 0.3
+  });
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) {
+    return { found: false, message: "No relevant content found in uploaded documents." };
+  }
+
+  return {
+    found: true,
+    chunks: data.map(d => ({
+      document: d.doc_name,
+      chunk: d.chunk_index,
+      text: d.content
+    }))
+  };
+}
+
+// List all uploaded documents (grouped by name)
+async function listDocuments() {
+  const { data, error } = await supabase
+    .from("documents")
+    .select("doc_name");
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { documents: [] };
+
+  // Count chunks per document
+  const counts = {};
+  data.forEach(row => {
+    counts[row.doc_name] = (counts[row.doc_name] || 0) + 1;
+  });
+
+  return {
+    documents: Object.keys(counts).map(name => ({
+      name: name,
+      chunks: counts[name]
+    }))
+  };
+}
+
+// Delete a document by name (all its chunks)
+async function deleteDocument(docName) {
+  const { error } = await supabase
+    .from("documents")
+    .delete()
+    .eq("doc_name", docName);
+
+  if (error) return { error: error.message };
+  return { deleted: true, doc_name: docName };
+}
+
 const calendarTools = [
   {
     name: "list_events",
@@ -810,7 +872,37 @@ const spotifyTools = [
     }
   }
 ];
-        
+
+const documentTools = [
+  {
+    name: "search_documents",
+    description: "Search Dennis's uploaded documents (PDFs, notes, papers) for relevant content. Use this whenever he asks a question that might be answered by his uploaded materials, or explicitly asks about a document. ALWAYS cite the source document name when answering from these results.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "What to search for in the documents." }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "list_documents",
+    description: "List all documents Dennis has uploaded, with how many chunks each has. Use when he asks what documents he has.",
+    input_schema: { type: "object", properties: {} }
+  },
+  {
+    name: "delete_document",
+    description: "Delete an uploaded document and all its chunks. IMPORTANT: confirm the exact document name with Dennis before deleting. Deleting is irreversible.",
+    input_schema: {
+      type: "object",
+      properties: {
+        docName: { type: "string", description: "The exact name of the document to delete (from list_documents)." }
+      },
+      required: ["docName"]
+    }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -826,8 +918,20 @@ app.post("/chat", async (req, res) => {
 
     const { messages, system } = req.body;
 
+    // === Check if the latest message contains a PIN to verify ===
+    const latest = messages[messages.length - 1].content;
+    const pinMatch = latest.match(/\b(\d{4,8})\b/);
+    if (pinMatch && !pinVerified) {
+      const ok = await verifyPin(pinMatch[1]);
+      if (ok) {
+        pinVerified = true;
+        console.log("PIN verified for session.");
+      }
+    }
+
     const latestMessage = messages[messages.length - 1].content;
     const queryEmbedding = await getEmbedding(latestMessage);
+    // ... rest continues as before
 
     let memoryText = "";
     if (queryEmbedding) {
@@ -861,7 +965,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...calendarTools,
           ...gmailTools,
           ...weatherTools,
-          ...spotifyTools
+          ...spotifyTools,
+          ...documentTools
         ]
       });
 
@@ -870,10 +975,26 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
 
         const toolResults = [];
         for (const block of response.content) {
-          if (block.type === "tool_use") {
+if (block.type === "tool_use") {
             console.log("Claude is calling tool:", block.name, block.input);
+
+            // === PIN gate for sensitive tools ===
+            if (PIN_PROTECTED_TOOLS.includes(block.name) && !pinVerified) {
+              const toolResults2 = [{
+                type: "tool_result",
+                tool_use_id: block.id,
+                content: JSON.stringify({
+                  error: "PIN_REQUIRED",
+                  message: "This action requires the user's PIN. Ask the user to provide their PIN, then it will be verified before this action can run."
+                })
+              }];
+              workingMessages.push({ role: "user", content: toolResults2 });
+              continue;
+            }
+
             let result;
             try {
+              // ... your existing if/else if chain stays exactly as is ...
 if (block.name === "list_events") {
                 result = await listEvents(block.input.timeMin, block.input.timeMax);
               } else if (block.name === "create_event") {
@@ -904,6 +1025,12 @@ if (block.name === "list_events") {
                 result = await addToPlaylist(block.input.songQuery, block.input.playlistName);
               } else if (block.name === "create_playlist") {
                 result = await createPlaylist(block.input.name);
+              } else if (block.name === "search_documents") {
+                result = await searchDocuments(block.input.query);
+              } else if (block.name === "list_documents") {
+                result = await listDocuments();
+              } else if (block.name === "delete_document") {
+                result = await deleteDocument(block.input.docName);
               } else {
                 result = { error: "Unknown tool" };
               }
@@ -1004,6 +1131,90 @@ app.get("/memories", async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 });
+
+// === Document upload for RAG ===
+const multer = require("multer");
+const pdfParse = require("pdf-parse");
+const upload = multer({ storage: multer.memoryStorage() });
+
+// Split text into chunks of roughly `chunkSize` words
+function chunkText(text, chunkSize = 400) {
+  const words = text.split(/\s+/).filter(w => w.length > 0);
+  const chunks = [];
+  for (let i = 0; i < words.length; i += chunkSize) {
+    chunks.push(words.slice(i, i + chunkSize).join(" "));
+  }
+  return chunks;
+}
+
+app.post("/upload", upload.single("file"), async (req, res) => {
+  try {
+    // Password gate
+    if (req.body.password !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ error: "No file uploaded" });
+    }
+
+    const docName = req.file.originalname;
+
+    // Extract text from the PDF
+    const parsed = await pdfParse(req.file.buffer);
+    const text = parsed.text;
+
+    if (!text || text.trim().length === 0) {
+      return res.status(400).json({ error: "Could not extract text (is it a scanned image PDF?)" });
+    }
+
+    // Chunk it
+    const chunks = chunkText(text, 400);
+    console.log(`Uploading "${docName}": ${chunks.length} chunks`);
+
+    // Embed and save each chunk
+    let saved = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const embedding = await getEmbedding(chunks[i]);
+      if (!embedding) {
+        console.log("Skipped chunk (no embedding):", i);
+        continue;
+      }
+      const { error } = await supabase.from("documents").insert({
+        doc_name: docName,
+        chunk_index: i,
+        content: chunks[i],
+        embedding: embedding
+      });
+      if (error) {
+        console.log("Chunk save error:", error.message);
+      } else {
+        saved++;
+      }
+    }
+
+    console.log(`Saved ${saved}/${chunks.length} chunks for "${docName}"`);
+    res.json({ success: true, doc_name: docName, chunks_saved: saved });
+  } catch (error) {
+    console.error("Upload error:", error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+const bcrypt = require("bcrypt");
+
+// Track PIN verification per session (in memory — resets on restart)
+let pinVerified = false;
+
+// Verify a PIN against the stored hash
+async function verifyPin(pin) {
+  const { data } = await supabase.from("app_pins").select("pin_hash").eq("id", 1).single();
+  if (!data || !data.pin_hash) return false;
+  return await bcrypt.compare(pin, data.pin_hash);
+}
+
+// Which tools require the PIN
+const PIN_PROTECTED_TOOLS = ["search_emails", "read_email", "send_email", "search_documents"];
 
 // === Start the server ===
 const PORT = process.env.PORT || 3000;

@@ -167,3 +167,37 @@ body {
 #brain-view {
   position: relative;
 }
+
+#upload-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+  border-top: 1px solid #2a2a2a;
+  font-size: 13px;
+  color: #888;
+  flex-wrap: wrap;
+}
+
+#upload-bar input[type="file"] {
+  color: #888;
+  font-size: 13px;
+}
+
+#upload-btn {
+  background-color: #1f1f1f;
+  color: #e8e8e8;
+  border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#upload-btn:hover {
+  background-color: #2a2a2a;
+}
+
+#upload-status {
+  color: #4a9eff;
+}

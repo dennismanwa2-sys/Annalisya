@@ -124,3 +124,38 @@ userInput.addEventListener("keydown", (e) => {
     sendMessage();
   }
 });
+
+// === PDF Upload ===
+const fileInput = document.getElementById("file-input");
+const uploadBtn = document.getElementById("upload-btn");
+const uploadStatus = document.getElementById("upload-status");
+
+uploadBtn.addEventListener("click", async () => {
+  const file = fileInput.files[0];
+  if (!file) {
+    uploadStatus.textContent = "Pick a PDF first.";
+    return;
+  }
+
+  uploadStatus.textContent = "Uploading & processing... (this can take a bit)";
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("password", appPassword);
+
+  try {
+    const res = await fetch("/upload", {
+      method: "POST",
+      body: formData
+    });
+    const data = await res.json();
+
+    if (data.success) {
+      uploadStatus.textContent = `✓ Saved "${data.doc_name}" (${data.chunks_saved} chunks)`;
+    } else {
+      uploadStatus.textContent = "Error: " + (data.error || "upload failed");
+    }
+  } catch (err) {
+    uploadStatus.textContent = "Error: " + err.message;
+  }
+});
