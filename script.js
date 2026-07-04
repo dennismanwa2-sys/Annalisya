@@ -159,3 +159,72 @@ uploadBtn.addEventListener("click", async () => {
     uploadStatus.textContent = "Error: " + err.message;
   }
 });
+
+async function loadStatusBar() {
+  // Weather
+  try {
+    const wRes = await fetch("/status/weather?password=" + encodeURIComponent(appPassword));
+    const weather = await wRes.json();
+    if (weather.current_temp !== undefined) {
+      document.getElementById("weather-temp").textContent = weather.current_temp + "°";
+      document.getElementById("weather-conditions").textContent = weather.conditions;
+      setWeatherScene(weather.conditions);
+    }
+} catch (err) {
+    console.error("Weather load failed:", err);
+    document.getElementById("weather-temp").textContent = "";
+    document.getElementById("weather-conditions").textContent = "Weather unavailable";
+  }
+
+  // Now playing
+  try {
+    const npRes = await fetch("/status/nowplaying?password=" + encodeURIComponent(appPassword));
+    const np = await npRes.json();
+    const npText = document.getElementById("np-text");
+    const albumBg = document.getElementById("album-bg");
+    if (np.playing && np.song) {
+      npText.textContent = np.song + " — " + np.artist;
+      if (np.albumArt) {
+        albumBg.style.backgroundImage = "url('" + np.albumArt + "')";
+      }
+    } else {
+      npText.textContent = "Nothing playing";
+      albumBg.style.backgroundImage = "none";
+    }
+  } catch (err) {
+    console.error("Now playing load failed:", err);
+  }
+}
+
+function setWeatherScene(conditions) {
+  const half = document.getElementById("weather-half");
+  const scene = document.getElementById("weather-scene");
+  const c = conditions.toLowerCase();
+
+  // Reset scene classes
+  scene.className = "";
+
+  let gradient;
+if (c.includes("clear") || c.includes("sunny")) {
+    gradient = "linear-gradient(135deg, #2980b9, #6dd5fa)";
+    scene.classList.add("has-sun");
+  } else if (c.includes("partly")) {
+    gradient = "linear-gradient(135deg, #5b8db3, #9bbcd6)";
+    scene.classList.add("has-sun");
+  } else if (c.includes("cloud") || c.includes("overcast")) {
+    gradient = "linear-gradient(135deg, #4b6584, #778ca3)";
+  } else if (c.includes("rain") || c.includes("drizzle") || c.includes("shower")) {
+    gradient = "linear-gradient(135deg, #2c3e50, #4a6572)";
+  } else if (c.includes("snow")) {
+    gradient = "linear-gradient(135deg, #83a4d4, #b6fbff)";
+  } else if (c.includes("thunder")) {
+    gradient = "linear-gradient(135deg, #232526, #414345)";
+  } else if (c.includes("fog")) {
+    gradient = "linear-gradient(135deg, #757f9a, #d7dde8)";
+  } else {
+    gradient = "linear-gradient(135deg, #2980b9, #6dd5fa)";
+  }
+  half.style.background = gradient;
+}
+
+loadStatusBar();

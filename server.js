@@ -219,11 +219,14 @@ async function getNowPlaying() {
   const data = await res.json();
   if (!data.item) return { playing: false, message: "Nothing is currently playing." };
 
-  return {
+return {
     playing: data.is_playing,
     song: data.item.name,
     artist: data.item.artists.map(a => a.name).join(", "),
-    album: data.item.album.name
+    album: data.item.album.name,
+    albumArt: data.item.album.images && data.item.album.images.length
+      ? data.item.album.images[0].url
+      : null
   };
 }
 
@@ -614,7 +617,16 @@ async function getWeather(latitude, longitude) {
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=3`;
 
-    const res = await fetch(url);
+let res;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = await fetch(url);
+        break;
+      } catch (e) {
+        if (attempt === 2) throw e;
+        await new Promise(r => setTimeout(r, 500)); // wait 0.5s and retry
+      }
+    }
     const data = await res.json();
 
     if (!data.current) {
@@ -1104,6 +1116,32 @@ Output rules (follow exactly):
   } catch (error) {
     console.error("Server error:", error);
     res.status(500).json({ error: error.message });
+  }
+});
+
+// === Status endpoints for the top bar ===
+app.get("/status/weather", async (req, res) => {
+  try {
+    if (req.query.password !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    // Default to Brooklyn Park
+    const weather = await getWeather(45.0941, -93.3563);
+    res.json(weather);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/status/nowplaying", async (req, res) => {
+  try {
+    if (req.query.password !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    const nowPlaying = await getNowPlaying();
+    res.json(nowPlaying);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
