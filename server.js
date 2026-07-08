@@ -693,10 +693,13 @@ async function fetchUrl(url) {
     let text = $("article").text() || $("main").text() || $("body").text();
     text = text.replace(/\s+/g, " ").trim();
 
-    if (text.length < 100) {
-      return { error: "Could not extract meaningful text from that page." };
+if (text.length < 500) {
+      return failed(`Extracted only ${text.length} characters — the page is likely JavaScript-rendered or the content did not parse. This is not the article.`);
     }
-
+    if (text.length < 2000) {
+      text += `\n\n[WARNING: only ${text.length} characters extracted. This is unusually short for an article and may be navigation text rather than content. Do not cite this page unless the text above actually contains the claim you are citing.]`;
+    }
+    
 const fullLength = text.length;
     const truncated = fullLength > 12000;
     if (truncated) {
@@ -1257,6 +1260,14 @@ Output rules (follow exactly):
       .join("\n")
       .trim();
     console.log("Extracted facts:", extractedText);
+
+const facts = extractedText
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => line && line.toUpperCase() !== "NONE")
+        .filter(line => line.length < 200)
+        .filter(line => !/^(I |I'm |I've |As an AI|If you'd like|Sorry|Unfortunately)/i.test(line))
+        .filter(line => !/\b(cannot|can't|unable to) (access|browse|read|help)/i.test(line));
 
     if (extractedText && extractedText.toUpperCase() !== "NONE") {
       const facts = extractedText
