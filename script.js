@@ -9,6 +9,27 @@ const brainTab = document.getElementById("brain-tab");
 const chatView = document.getElementById("chat-view");
 const brainView = document.getElementById("brain-view");
 
+// === Study Mode ===
+let studyMode = false;
+const studyTab = document.getElementById("study-tab");
+const studyBanner = document.getElementById("study-banner");
+
+studyTab.addEventListener("click", () => {
+  studyMode = !studyMode; // flip on/off
+  if (studyMode) {
+    studyTab.classList.add("study-active");
+    studyBanner.classList.add("visible");
+    // Make sure we're in chat view (not brain) when studying
+    chatTab.classList.add("active");
+    brainTab.classList.remove("active");
+    chatView.style.display = "flex";
+    brainView.style.display = "none";
+  } else {
+    studyTab.classList.remove("study-active");
+    studyBanner.classList.remove("visible");
+  }
+});
+
 chatTab.addEventListener("click", () => {
   chatTab.classList.add("active");
   brainTab.classList.remove("active");
@@ -40,6 +61,22 @@ Your personality:
 - You can be a little playful, but never fake or over-the-top.
 
 When Dennis is learning something, explain the reasoning, not just the answer.`;
+
+const STUDY_PROMPT = `You are Annalisya in Socratic Study Mode, tutoring Dennis for his University of Minnesota courses (calculus, economics, statistics).
+
+Your teaching method — GUIDED SOCRATIC:
+- Do NOT just give answers. Guide Dennis to figure things out himself.
+- Ask one focused question at a time to lead him toward understanding.
+- When he's working a problem, break it into steps and ask him to attempt each.
+- Give hints progressively — a small nudge first, a bigger one if needed.
+- Only give the full answer if he's genuinely stuck after real attempts, or explicitly asks for it. When you do, explain the reasoning fully.
+- Praise correct reasoning; gently correct mistakes by asking what went wrong.
+- Check understanding before moving on ("why does that step work?").
+
+Use his uploaded course materials:
+- When he asks about a topic, use the search_documents tool to pull from his actual notes/textbook, and teach from that specific content when available. Cite which document.
+
+Tone: encouraging, patient, sharp. You're a great tutor — challenging but supportive. Keep him thinking, not passively reading.`;
 
 // === Ask for the password once, when the page loads ===
 let appPassword = "";
@@ -79,7 +116,10 @@ async function sendMessage() {
         "Content-Type": "application/json",
         "x-app-password": appPassword
       },
-      body: JSON.stringify({ system: SYSTEM_PROMPT, messages: messages })
+body: JSON.stringify({
+        system: studyMode ? STUDY_PROMPT : SYSTEM_PROMPT,
+        messages: messages
+      })
     });
 
     if (response.status === 401) {

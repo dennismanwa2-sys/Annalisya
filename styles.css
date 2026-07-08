@@ -315,3 +315,23 @@ body {
   text-overflow: ellipsis;
   transition: opacity 0.25s ease;
 }
+
+#study-tab.study-active {
+  background-color: #16a34a; /* green when study mode is ON */
+  color: white;
+}
+
+/* A banner shown when study mode is active */
+#study-banner {
+  display: none;
+  background-color: #16a34a;
+  color: white;
+  text-align: center;
+  padding: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+#study-banner.visible {
+  display: block;
+}
