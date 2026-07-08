@@ -9,14 +9,6 @@ const brainTab = document.getElementById("brain-tab");
 const chatView = document.getElementById("chat-view");
 const brainView = document.getElementById("brain-view");
 
-brainTab.addEventListener("click", () => {
-  brainTab.classList.add("active");
-  chatTab.classList.remove("active");
-  chatView.style.display = "none";
-  brainView.style.display = "block";
-  initBrain(); // build the 3D brain the first time we open it
-});
-
 chatTab.addEventListener("click", () => {
   chatTab.classList.add("active");
   brainTab.classList.remove("active");
@@ -29,7 +21,7 @@ brainTab.addEventListener("click", () => {
   chatTab.classList.remove("active");
   chatView.style.display = "none";
   brainView.style.display = "block";
-  initBrain(); // build the 3D brain the first time we open it
+  initBrain();
 });
 
 // === Annalisya's personality and instructions ===
@@ -56,10 +48,10 @@ function askPassword() {
 }
 askPassword();
 
-// === Conversation history — so Claude remembers the chat ===
+// === Conversation history ===
 let messages = [];
 
-// === Create a message bubble and add it to the chat window ===
+// === Create a message bubble ===
 function addMessage(text, sender) {
   const bubble = document.createElement("div");
   bubble.classList.add("message", sender + "-message");
@@ -69,7 +61,7 @@ function addMessage(text, sender) {
   return bubble;
 }
 
-// === The main function: runs when you hit Send ===
+// === Send a message ===
 async function sendMessage() {
   const text = userInput.value.trim();
   if (!text) return;
@@ -87,10 +79,7 @@ async function sendMessage() {
         "Content-Type": "application/json",
         "x-app-password": appPassword
       },
-      body: JSON.stringify({
-        system: SYSTEM_PROMPT,
-        messages: messages
-      })
+      body: JSON.stringify({ system: SYSTEM_PROMPT, messages: messages })
     });
 
     if (response.status === 401) {
@@ -100,7 +89,6 @@ async function sendMessage() {
     }
 
     const data = await response.json();
-
     const reply = data.content
       .filter(block => block.type === "text")
       .map(block => block.text)
@@ -114,10 +102,7 @@ async function sendMessage() {
   }
 }
 
-// === Listen for the Send button click ===
 sendBtn.addEventListener("click", sendMessage);
-
-// === Enter key sends too ===
 userInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -136,7 +121,6 @@ uploadBtn.addEventListener("click", async () => {
     uploadStatus.textContent = "Pick a PDF first.";
     return;
   }
-
   uploadStatus.textContent = "Uploading & processing... (this can take a bit)";
 
   const formData = new FormData();
@@ -144,12 +128,8 @@ uploadBtn.addEventListener("click", async () => {
   formData.append("password", appPassword);
 
   try {
-    const res = await fetch("/upload", {
-      method: "POST",
-      body: formData
-    });
+    const res = await fetch("/upload", { method: "POST", body: formData });
     const data = await res.json();
-
     if (data.success) {
       uploadStatus.textContent = `✓ Saved "${data.doc_name}" (${data.chunks_saved} chunks)`;
     } else {
@@ -160,6 +140,7 @@ uploadBtn.addEventListener("click", async () => {
   }
 });
 
+// === Status bar: weather + now playing ===
 async function loadStatusBar() {
   // Weather
   try {
@@ -169,27 +150,36 @@ async function loadStatusBar() {
       document.getElementById("weather-temp").textContent = weather.current_temp + "°";
       document.getElementById("weather-conditions").textContent = weather.conditions;
       setWeatherScene(weather.conditions);
+    } else {
+      document.getElementById("weather-temp").textContent = "";
+      document.getElementById("weather-conditions").textContent = "Weather unavailable";
     }
-} catch (err) {
+  } catch (err) {
     console.error("Weather load failed:", err);
     document.getElementById("weather-temp").textContent = "";
     document.getElementById("weather-conditions").textContent = "Weather unavailable";
   }
 
-  // Now playing
+  // Now playing (only update when the song actually changes, with a fade)
   try {
     const npRes = await fetch("/status/nowplaying?password=" + encodeURIComponent(appPassword));
     const np = await npRes.json();
     const npText = document.getElementById("np-text");
     const albumBg = document.getElementById("album-bg");
-    if (np.playing && np.song) {
-      npText.textContent = np.song + " — " + np.artist;
-      if (np.albumArt) {
-        albumBg.style.backgroundImage = "url('" + np.albumArt + "')";
-      }
-    } else {
-      npText.textContent = "Nothing playing";
-      albumBg.style.backgroundImage = "none";
+
+    const newText = (np.playing && np.song) ? np.song + " — " + np.artist : "Nothing playing";
+
+    if (npText.textContent !== newText) {
+      npText.style.opacity = "0";
+      setTimeout(() => {
+        npText.textContent = newText;
+        npText.style.opacity = "1";
+        if (np.playing && np.albumArt) {
+          albumBg.style.backgroundImage = "url('" + np.albumArt + "')";
+        } else {
+          albumBg.style.backgroundImage = "none";
+        }
+      }, 250);
     }
   } catch (err) {
     console.error("Now playing load failed:", err);
@@ -200,15 +190,13 @@ function setWeatherScene(conditions) {
   const half = document.getElementById("weather-half");
   const scene = document.getElementById("weather-scene");
   const c = conditions.toLowerCase();
-
-  // Reset scene classes
   scene.className = "";
 
   let gradient;
-if (c.includes("clear") || c.includes("sunny")) {
+  if (c.includes("clear")) {
     gradient = "linear-gradient(135deg, #2980b9, #6dd5fa)";
     scene.classList.add("has-sun");
-  } else if (c.includes("partly")) {
+  } else if (c.includes("few clouds") || c.includes("scattered")) {
     gradient = "linear-gradient(135deg, #5b8db3, #9bbcd6)";
     scene.classList.add("has-sun");
   } else if (c.includes("cloud") || c.includes("overcast")) {
@@ -217,9 +205,9 @@ if (c.includes("clear") || c.includes("sunny")) {
     gradient = "linear-gradient(135deg, #2c3e50, #4a6572)";
   } else if (c.includes("snow")) {
     gradient = "linear-gradient(135deg, #83a4d4, #b6fbff)";
-  } else if (c.includes("thunder")) {
+  } else if (c.includes("thunder") || c.includes("storm")) {
     gradient = "linear-gradient(135deg, #232526, #414345)";
-  } else if (c.includes("fog")) {
+  } else if (c.includes("fog") || c.includes("mist") || c.includes("haze")) {
     gradient = "linear-gradient(135deg, #757f9a, #d7dde8)";
   } else {
     gradient = "linear-gradient(135deg, #2980b9, #6dd5fa)";
@@ -227,4 +215,6 @@ if (c.includes("clear") || c.includes("sunny")) {
   half.style.background = gradient;
 }
 
+// Load now, then refresh every 8 seconds
 loadStatusBar();
+setInterval(loadStatusBar, 8000);

@@ -224,6 +224,7 @@ body {
   position: relative;
   overflow: hidden;
   color: white;
+  background: #121212; /* base so gaps never show a hard line */
 }
 
 /* Weather half (left) */
@@ -236,6 +237,9 @@ body {
   background: linear-gradient(135deg, #2980b9, #6dd5fa);
   transition: background 0.8s ease;
   overflow: hidden;
+  /* Fade out the right edge so it melts into the Spotify side */
+  -webkit-mask-image: linear-gradient(to right, black 60%, transparent 100%);
+  mask-image: linear-gradient(to right, black 60%, transparent 100%);
 }
 
 #weather-scene {
@@ -244,12 +248,11 @@ body {
   pointer-events: none;
 }
 
-/* Sun — shows for clear AND partly cloudy */
 #weather-scene.has-sun::after {
   content: "";
   position: absolute;
   top: 14px;
-  right: 40px;
+  right: 45px;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -278,6 +281,7 @@ body {
   padding: 0 20px;
   overflow: hidden;
   background: #121212;
+  margin-left: -40px; /* overlap slightly with the weather side to erase the seam */
 }
 
 #album-bg {
@@ -287,6 +291,9 @@ body {
   background-position: center;
   filter: blur(6px) brightness(0.45);
   transform: scale(1.3);
+  /* Fade out the left edge so the album art melts in from the weather side */
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 40%);
+  mask-image: linear-gradient(to right, transparent 0%, black 40%);
 }
 
 #spotify-info {
@@ -303,17 +310,8 @@ body {
 }
 
 #np-icon { color: #1db954; font-size: 16px; flex-shrink: 0; }
-#np-text { overflow: hidden; text-overflow: ellipsis; }
-
-/* Blend the seam between the two halves */
-#status-bar::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: calc(50% - 60px);
-  width: 120px;
-  height: 100%;
-  background: linear-gradient(to right, rgba(41,128,185,0.4), rgba(18,18,18,0.9));
-  pointer-events: none;
-  z-index: 3;
+#np-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 0.25s ease;
 }

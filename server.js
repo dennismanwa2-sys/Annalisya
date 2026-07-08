@@ -612,48 +612,97 @@ async function sendEmail(to, subject, body) {
   return { sent: true, to: to, subject: subject, id: result.data.id };
 }
 
-// === Weather helper (Open-Meteo — free, no API key) ===
+// === Weather helper (OpenWeatherMap) ===
 async function getWeather(latitude, longitude) {
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=3`;
+    const url = `https://api.openweathermap.org/data/2.5/weather?lat=${latitude}&lon=${longitude}&units=imperial&appid=${process.env.OPENWEATHER_API_KEY}`;
 
-let res;
+    let res;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         res = await fetch(url);
         break;
       } catch (e) {
         if (attempt === 2) throw e;
-        await new Promise(r => setTimeout(r, 500)); // wait 0.5s and retry
+        await new Promise(r => setTimeout(r, 500));
       }
     }
+
     const data = await res.json();
 
-    if (!data.current) {
-      return { error: "Could not fetch weather", details: data };
+    if (data.cod && String(data.cod) !== "200") {
+      console.log("OpenWeatherMap error:", data);
+      return { error: "Weather error: " + (data.message || "unknown") };
     }
 
-    const codes = {
-      0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast",
-      45: "foggy", 48: "foggy", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
-      61: "light rain", 63: "rain", 65: "heavy rain", 71: "light snow", 73: "snow",
-      75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "heavy rain showers",
-      95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with hail"
-    };
-
     return {
-      current_temp: Math.round(data.current.temperature_2m),
-      feels_like: Math.round(data.current.apparent_temperature),
-      conditions: codes[data.current.weather_code] || "unknown",
-      wind_mph: Math.round(data.current.wind_speed_10m),
-      today_high: Math.round(data.daily.temperature_2m_max[0]),
-      today_low: Math.round(data.daily.temperature_2m_min[0]),
-      rain_chance_today: data.daily.precipitation_probability_max[0] + "%"
+      current_temp: Math.round(data.main.temp),
+      feels_like: Math.round(data.main.feels_like),
+      conditions: data.weather[0].description,
+      wind_mph: Math.round(data.wind.speed),
+      today_high: Math.round(data.main.temp_max),
+      today_low: Math.round(data.main.temp_min),
+      humidity: data.main.humidity + "%"
     };
   } catch (err) {
     console.log("Weather fetch failed:", err.message);
     return { error: "Weather fetch failed: " + err.message };
   }
+}
+
+// === Journal functions ===
+
+// Save a journal entry (with embedding for later search)
+async function saveJournalEntry(entry) {
+  const embedding = await getEmbedding(entry);
+  const { error } = await supabase.from("journal").insert({
+    entry: entry,
+    embedding: embedding || null
+  });
+  if (error) return { error: error.message };
+  return { saved: true };
+}
+
+// Search journal entries by topic/meaning
+async function searchJournal(query) {
+  const queryEmbedding = await getEmbedding(query);
+  if (!queryEmbedding) return { error: "Could not process query" };
+
+  const { data, error } = await supabase.rpc("match_journal", {
+    query_embedding: queryEmbedding,
+    match_count: 5,
+    match_threshold: 0.25
+  });
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { found: false, message: "No matching journal entries." };
+
+  return {
+    found: true,
+    entries: data.map(e => ({
+      date: new Date(e.created_at).toLocaleDateString(),
+      entry: e.entry
+    }))
+  };
+}
+
+// Get the most recent journal entries
+async function getRecentJournal(count) {
+  const { data, error } = await supabase
+    .from("journal")
+    .select("entry, created_at")
+    .order("created_at", { ascending: false })
+    .limit(count || 5);
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) return { entries: [] };
+
+  return {
+    entries: data.map(e => ({
+      date: new Date(e.created_at).toLocaleDateString(),
+      entry: e.entry
+    }))
+  };
 }
 
 // === Document RAG functions ===
@@ -915,6 +964,41 @@ const documentTools = [
   }
 ];
 
+const journalTools = [
+  {
+    name: "save_journal",
+    description: "Save a personal journal entry for Dennis. Use when he wants to journal, log a reflection, or record how he's feeling or what happened. Save his words as the entry.",
+    input_schema: {
+      type: "object",
+      properties: {
+        entry: { type: "string", description: "The journal entry text (Dennis's reflection/thoughts)." }
+      },
+      required: ["entry"]
+    }
+  },
+  {
+    name: "search_journal",
+    description: "Search Dennis's past journal entries by topic or feeling. Use when he asks what he wrote about something, or to reflect on past entries.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "What to search for in the journal." }
+      },
+      required: ["query"]
+    }
+  },
+  {
+    name: "recent_journal",
+    description: "Get Dennis's most recent journal entries. Use when he asks about his recent entries or wants to review lately.",
+    input_schema: {
+      type: "object",
+      properties: {
+        count: { type: "number", description: "How many recent entries to get. Default 5." }
+      }
+    }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -978,7 +1062,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...gmailTools,
           ...weatherTools,
           ...spotifyTools,
-          ...documentTools
+          ...documentTools,
+          ...journalTools
         ]
       });
 
@@ -1043,6 +1128,12 @@ if (block.name === "list_events") {
                 result = await listDocuments();
               } else if (block.name === "delete_document") {
                 result = await deleteDocument(block.input.docName);
+              } else if (block.name === "save_journal") {
+                result = await saveJournalEntry(block.input.entry);
+              } else if (block.name === "search_journal") {
+                result = await searchJournal(block.input.query);
+              } else if (block.name === "recent_journal") {
+                result = await getRecentJournal(block.input.count);
               } else {
                 result = { error: "Unknown tool" };
               }
@@ -1252,8 +1343,7 @@ async function verifyPin(pin) {
 }
 
 // Which tools require the PIN
-const PIN_PROTECTED_TOOLS = ["search_emails", "read_email", "send_email", "search_documents"];
-
+const PIN_PROTECTED_TOOLS = ["search_emails", "read_email", "send_email", "search_documents", "save_journal", "search_journal", "recent_journal"];
 // === Start the server ===
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

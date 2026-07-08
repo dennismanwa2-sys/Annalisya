@@ -27,17 +27,32 @@ async function initBrain() {
   brainGroup = new THREE.Group();
   brainScene.add(brainGroup);
 
+// Now playing
   try {
-    const res = await fetch("/memories?password=" + encodeURIComponent(appPassword));
-    const memories = await res.json();
-    if (Array.isArray(memories) && memories.length > 0) {
-      buildNodes(memories);
-    } else {
-      console.log("No memories to display");
+    const npRes = await fetch("/status/nowplaying?password=" + encodeURIComponent(appPassword));
+    const np = await npRes.json();
+    const npText = document.getElementById("np-text");
+    const albumBg = document.getElementById("album-bg");
+
+    const newText = (np.playing && np.song) ? np.song + " — " + np.artist : "Nothing playing";
+
+    // Only update if it actually changed (avoids flicker)
+    if (npText.textContent !== newText) {
+      npText.style.opacity = "0";
+      setTimeout(() => {
+        npText.textContent = newText;
+        npText.style.opacity = "1";
+        if (np.playing && np.albumArt) {
+          albumBg.style.backgroundImage = "url('" + np.albumArt + "')";
+        } else {
+          albumBg.style.backgroundImage = "none";
+        }
+      }, 250);
     }
   } catch (err) {
-    console.error("Could not load memories for brain:", err);
+    console.error("Now playing load failed:", err);
   }
+
 
   addDragRotation(container);
   addNodeClicks(container);
