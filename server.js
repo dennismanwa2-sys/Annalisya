@@ -668,10 +668,16 @@ async function fetchUrl(url) {
       signal: AbortSignal.timeout(15000)
     });
 
-    if (!res.ok) {
-      return { error: `Page returned status ${res.status}` };
-    }
 
+   if (!res.ok) {
+      console.log("Fetch failed:", url, "status", res.status);
+      return {
+        error: "FETCH FAILED",
+        url,
+        status: res.status,
+        instruction: "You did NOT read this page. Do not cite it. Do not describe its contents. Do not claim to have read it. Tell Dennis this source was unavailable and that your answer is missing it."
+      };
+    } 
     const contentType = res.headers.get("content-type") || "";
     if (!contentType.includes("text/html") && !contentType.includes("text/plain")) {
       return { error: "That URL isn't a readable web page (content type: " + contentType + ")" };
@@ -691,9 +697,13 @@ async function fetchUrl(url) {
       return { error: "Could not extract meaningful text from that page." };
     }
 
-    const truncated = text.length > 12000;
-    if (truncated) text = text.slice(0, 12000) + "... [truncated]";
-
+const fullLength = text.length;
+    const truncated = fullLength > 12000;
+    if (truncated) {
+      text = text.slice(0, 12000);
+      text += `\n\n[TRUNCATED: This page contains ${fullLength} characters. You have read the first 12000 (${Math.round(12000/fullLength*100)}%). You have NOT seen the rest. Do not make claims about what this page does or does not contain.]`;
+    }
+    
     console.log(`Fetched "${title}" (${text.length} chars)`);
     return { url, title, text, truncated };
   } catch (err) {
