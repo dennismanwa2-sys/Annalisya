@@ -650,6 +650,58 @@ async function getWeather(latitude, longitude) {
   }
 }
 
+
+// === Fetch and extract readable text from a web page ===
+const cheerio = require("cheerio");
+
+async function fetchUrl(url) {
+  try {
+    if (!/^https?:\/\//i.test(url)) {
+      return { error: "Only http and https URLs are allowed." };
+    }
+    if (/localhost|127\.0\.0\.1|192\.168\.|10\.|169\.254\./i.test(url)) {
+      return { error: "Local addresses are not allowed." };
+    }
+
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; Annalisya/1.0)" },
+      signal: AbortSignal.timeout(15000)
+    });
+
+    if (!res.ok) {
+      return { error: `Page returned status ${res.status}` };
+    }
+
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/html") && !contentType.includes("text/plain")) {
+      return { error: "That URL isn't a readable web page (content type: " + contentType + ")" };
+    }
+
+    const html = await res.text();
+    const $ = cheerio.load(html);
+
+    $("script, style, nav, footer, header, aside, noscript, iframe, form").remove();
+
+    const title = $("title").first().text().trim();
+
+    let text = $("article").text() || $("main").text() || $("body").text();
+    text = text.replace(/\s+/g, " ").trim();
+
+    if (text.length < 100) {
+      return { error: "Could not extract meaningful text from that page." };
+    }
+
+    const truncated = text.length > 12000;
+    if (truncated) text = text.slice(0, 12000) + "... [truncated]";
+
+    console.log(`Fetched "${title}" (${text.length} chars)`);
+    return { url, title, text, truncated };
+  } catch (err) {
+    if (err.name === "TimeoutError") return { error: "That page took too long to respond." };
+    return { error: "Could not fetch that page: " + err.message };
+  }
+}
+
 // === Journal functions ===
 
 // Save a journal entry (with embedding for later search)
@@ -999,6 +1051,20 @@ const journalTools = [
   }
 ];
 
+const researchTools = [
+  {
+    name: "fetch_url",
+    description: "Read the full text of a web page. Use this AFTER web_search to actually read the promising sources, rather than answering from search snippets alone. Snippets are often misleading or incomplete — for any question where accuracy matters, fetch and read the real page. Also use when Dennis gives you a URL directly.",
+    input_schema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "The full URL to read, including https://" }
+      },
+      required: ["url"]
+    }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -1053,7 +1119,7 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
     while (true) {
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-6",
-        max_tokens: 1000,
+        max_tokens: 4000,
         system: fullSystem,
         messages: workingMessages,
         tools: [
@@ -1063,7 +1129,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...weatherTools,
           ...spotifyTools,
           ...documentTools,
-          ...journalTools
+          ...journalTools,
+          ...researchTools
         ]
       });
 
@@ -1134,10 +1201,11 @@ if (block.name === "list_events") {
                 result = await searchJournal(block.input.query);
               } else if (block.name === "recent_journal") {
                 result = await getRecentJournal(block.input.count);
+              } else if (block.name === "fetch_url") {
+                result = await fetchUrl(block.input.url);
               } else {
                 result = { error: "Unknown tool" };
-              }
-            } catch (toolErr) {
+              }            } catch (toolErr) {
               result = { error: toolErr.message };
             }
             toolResults.push({
