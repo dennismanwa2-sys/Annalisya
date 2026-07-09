@@ -699,7 +699,7 @@ if (text.length < 500) {
     if (text.length < 2000) {
       text += `\n\n[WARNING: only ${text.length} characters extracted. This is unusually short for an article and may be navigation text rather than content. Do not cite this page unless the text above actually contains the claim you are citing.]`;
     }
-    
+
 const fullLength = text.length;
     const truncated = fullLength > 12000;
     if (truncated) {
@@ -1275,7 +1275,17 @@ const facts = extractedText
         .map(line => line.trim())
         .filter(line => line && line.toUpperCase() !== "NONE");
 
-      for (const fact of facts) {
+for (const fact of facts) {
+        const { data: existing } = await supabase
+          .from("memories")
+          .select("id")
+          .eq("content", fact.trim())
+          .maybeSingle();
+        if (existing) {
+          console.log("Skipped duplicate:", fact.trim());
+          continue;
+        }
+
         const embedding = await getEmbedding(fact.trim());
         if (!embedding) {
           console.log("Skipped saving (no embedding):", fact.trim());

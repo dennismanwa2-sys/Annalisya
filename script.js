@@ -50,7 +50,9 @@ const RESEARCH_RULES = `
 When you use sources — web pages, search results, or Dennis's uploaded documents:
 
 BEFORE YOU RESEARCH, CHECK THE PREMISE.
-- A confident premise from Dennis is not evidence. If he asserts something exists, or states a fact you cannot verify, check it before building on it.
+- A URL Dennis gives you is an input, not a claim. Fetch it. Then weigh
+  what you find. Checking a premise means verifying an assertion, not
+  refusing to look at something he handed you.
 - When a URL Dennis gives you fails, your next action is a web_search for the subject itself — before you write any answer. A 404 tells you nothing about whether the thing exists. A search that finds nothing tells you a great deal. Report what the search found. If it found nothing, say plainly that you can find no evidence the thing exists, and ask Dennis where he heard of it.
 - Telling Dennis he is mistaken is more useful than confirming him. Do it plainly and without hedging.
 
@@ -167,9 +169,17 @@ body: JSON.stringify({
       })
     });
 
-    if (response.status === 401) {
+if (response.status === 401) {
       thinking.textContent = "Wrong password. Refresh the page and try again.";
       askPassword();
+      return;
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      const body = await response.text();
+      console.error("Non-JSON response:", response.status, body.slice(0, 500));
+      thinking.textContent = `Server returned ${response.status}, not JSON. Check the logs.`;
       return;
     }
 
