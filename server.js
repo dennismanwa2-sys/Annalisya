@@ -1269,39 +1269,52 @@ const facts = extractedText
         .filter(line => !/^(I |I'm |I've |As an AI|If you'd like|Sorry|Unfortunately)/i.test(line))
         .filter(line => !/\b(cannot|can't|unable to) (access|browse|read|help)/i.test(line));
 
-    if (extractedText && extractedText.toUpperCase() !== "NONE") {
-      const facts = extractedText
-        .split("\n")
-        .map(line => line.trim())
-        .filter(line => line && line.toUpperCase() !== "NONE");
+if (extractedText && extractedText.toUpperCase() !== "NONE") {
+      const lines = extractedText.split("\n").map(l => l.trim()).filter(Boolean);
 
-for (const fact of facts) {
-        const { data: existing } = await supabase
-          .from("memories")
-          .select("id")
-          .eq("content", fact.trim())
-          .maybeSingle();
-        if (existing) {
-          console.log("Skipped duplicate:", fact.trim());
-          continue;
-        }
+      // Haiku was told: facts, or the single word NONE. Anything else means it
+      // answered the message instead of mining it. One bad line poisons the batch.
+      const wentOffScript = lines.some(line =>
+        /^[-*•]/.test(line) ||
+        /\b(I|I'm|I'd|I've|you|your)\b/i.test(line) ||
+        line.endsWith(":") ||
+        line.length > 200
+      );
 
-        const embedding = await getEmbedding(fact.trim());
-        if (!embedding) {
-          console.log("Skipped saving (no embedding):", fact.trim());
-          continue;
-        }
-        const { error: insertError } = await supabase
-          .from("memories")
-          .insert({ content: fact.trim(), embedding: embedding });
-        if (insertError) {
-          console.log("Supabase insert error:", insertError);
-        } else {
-          console.log("Saved fact (with embedding):", fact.trim());
+      if (wentOffScript) {
+        console.log("Extractor went off-script — discarding all output:", extractedText.slice(0, 120));
+      } else {
+        const facts = lines.filter(l => l.toUpperCase() !== "NONE");
+
+        for (const fact of facts) {
+          const { data: existing } = await supabase
+            .from("memories")
+            .select("id")
+            .eq("content", fact)
+            .maybeSingle();
+          if (existing) {
+            console.log("Skipped duplicate:", fact);
+            continue;
+          }
+
+          const embedding = await getEmbedding(fact);
+          if (!embedding) {
+            console.log("Skipped saving (no embedding):", fact);
+            continue;
+          }
+
+          const { error: insertError } = await supabase
+            .from("memories")
+            .insert({ content: fact, embedding: embedding });
+          if (insertError) {
+            console.log("Supabase insert error:", insertError);
+          } else {
+            console.log("Saved fact (with embedding):", fact);
+          }
         }
       }
     }
-
+    
     res.json(finalResponse);
   } catch (error) {
     console.error("Server error:", error);
