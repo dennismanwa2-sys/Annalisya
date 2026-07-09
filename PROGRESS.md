@@ -128,6 +128,19 @@ answer."** A when and a then. That version worked on a rule that had failed twic
 Still unsolved: "fetch the primary source instead of citing the snippet" is an
 obligation with a weak trigger. She *offers* to do it rather than doing it.
 
+Partly solved: "fetch the primary source instead of citing the snippet" fired
+correctly on the California minimum wage question — she read Dube's NBER
+abstract, 403'd on Cato, and reported both accurately. It failed on the
+Phillips curve, where she offered to fetch and then didn't. Unclear what makes
+the difference. Note: NBER and Cato serve PDFs, which fetchUrl rejects on
+content-type. The obligation may be firing more often than the logs suggest.
+
+Refined: prohibitions hold when they attach to a discrete decision ("never ask
+for the PIN", "never cite a failed fetch"). They fail when they require
+continuous vigilance across a long generation ("never quote more than fifteen
+words"). The quote limit is nominally a prohibition and behaves like an
+obligation, because compliance has to be maintained sentence by sentence.
+
 ### Silent failures are boolean checks that should have been magnitudes
 
 `res.ok` — true or false. `text.length < 100` — true or false. Both passed.
