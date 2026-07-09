@@ -1245,6 +1245,7 @@ if (block.name === "list_events") {
 Save personal facts: their name, pets, family, friends, where they live, school, work, hobbies, preferences, goals, decisions, opinions, experiences — any lasting detail about who they are.
 
 Do NOT save: questions, requests for help, or chitchat with no personal info.
+Do NOT save anything hypothetical, speculative, or conditional. If the message contains "suppose," "what if," "imagine," "hypothetically," or reads like a test scenario, extract nothing. Save only what the user asserts about their actual life.
 
 Output rules (follow exactly):
 - Write each fact as a short statement on its own line, no bullets, no commentary.
