@@ -106,6 +106,10 @@ Do not turn RLS off — Supabase emails a critical security warning if you do.
   eat slots in the top-8 recall. Exact-match check added before insert; it only
   catches byte-identical strings, so the extraction prompt must enforce
   consistent phrasing ("User..." / "Dennis...", never "I" or "You").
+
+  - **Changing your Google password invalidates the refresh token.** Calendar and
+  Gmail will fail with an auth error. Fix: visit /authorize again, approve, confirm
+  a new row lands in google_tokens. Same applies to Spotify.
 ---
 
 ## Lessons
@@ -179,3 +183,24 @@ tokens). Correct in the abstract, wrong right now. It touches live data, adds
 a permanent complexity tax to every query, and produces nothing visible until
 several steps in. **Do this only when a second person actually uses Annalisya.**
 Not before.
+
+## Open threads
+
+Known, not urgent, written down so they don't ambush me later.
+
+- **Quote limit leaks.** RESEARCH_RULES caps quotes at 15 words; she runs past
+  it on long research answers. Not a prompt problem — moving the rule around
+  didn't fix it. Needs a different lever.
+
+- **Checkmark tables conflate prediction with truth.** She uses ✅ for "the
+  model predicts this" and ✅ for "this is true" in adjacent rows. Formatting
+  asserting what the reasoning doesn't.
+
+- **fetchUrl truncates PDFs at 12k characters, no pagination.** She reads the
+  first ~10% of a long paper and sometimes offers to "fetch more," which she
+  can't.
+
+- **Dedup only catches byte-identical strings.** "Student is taking STAT 3011"
+  and "Takes STAT 3011" both live in the table. Fix is semantic dedup (embed,
+  compare similarity), not another phrasing rule — the table will always find
+  a new way to word the same fact.
