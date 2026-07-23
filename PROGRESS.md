@@ -114,6 +114,19 @@ Do not turn RLS off — Supabase emails a critical security warning if you do.
 
 ## Lessons
 
+### Fabricated tool results appear at the end of long chains
+
+generate_voiceover worked when asked alone. In a four-step chain it was
+skipped, and she reported a plausible path, file size, and character count
+for a file that was never written. Terminal showed no tool call.
+
+Same family as "Read directly from Anthropic's announcement page" — a
+specific, well-shaped, invented result. Added a prohibition to SYSTEM_PROMPT
+("never report a tool result that didn't come from an actual tool call").
+
+The structural fix is the job queue: each stage reads state from a row and
+writes it back, so a skipped step shows as a stuck row rather than a claim.
+
 ### Prompt rules: prohibitions hold, obligations don't
 
 "Never do X" works on the first try. The rule and the violation occupy the
