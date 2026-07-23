@@ -1199,6 +1199,89 @@ async function generateVoiceover(text, filename) {
   }
 }
 
+// === Speech-to-text (OpenAI Whisper) ===
+const WHISPER_MAX_BYTES = 25 * 1024 * 1024;
+
+async function transcribeAudio(filePath, wordTimestamps) {
+  if (!process.env.OPENAI_API_KEY) return { error: "OPENAI_API_KEY is not set in .env" };
+
+  if (!fs.existsSync(filePath)) {
+    console.log("Transcribe failed: no such file:", filePath);
+    return { error: "FILE NOT FOUND", path: filePath,
+      instruction: "No audio was transcribed. Do not describe what this file says." };
+  }
+
+  const stats = fs.statSync(filePath);
+  if (stats.size > WHISPER_MAX_BYTES) {
+    return {
+      error: "FILE TOO LARGE",
+      size_mb: (stats.size / 1024 / 1024).toFixed(1),
+      limit_mb: 25,
+      instruction: "Whisper caps uploads at 25MB. The audio must be extracted and/or split before transcribing. Do not guess at the contents."
+    };
+  }
+
+  try {
+    const form = new FormData();
+    form.append("file", new Blob([fs.readFileSync(filePath)]), filePath.split(/[\\/]/).pop());
+    form.append("model", "whisper-1");
+    form.append("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", wordTimestamps ? "word" : "segment");
+
+    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: form,
+      signal: AbortSignal.timeout(180000)
+    });
+
+    if (!res.ok) {
+      let detail = "";
+      try { detail = JSON.stringify(await res.json()); } catch { detail = await res.text(); }
+      console.log("Whisper failed:", res.status, detail.slice(0, 300));
+      return {
+        error: "TRANSCRIPTION FAILED",
+        status: res.status,
+        detail: detail.slice(0, 300),
+        instruction: "No transcript was produced. Do not describe or quote what this audio says."
+      };
+    }
+
+    const data = await res.json();
+    const text = (data.text || "").trim();
+
+    if (text.length < 5) {
+      console.log(`Whisper returned almost nothing: "${text}" (duration ${data.duration}s)`);
+      return {
+        error: "NEARLY EMPTY TRANSCRIPT",
+        characters: text.length,
+        duration_seconds: data.duration,
+        instruction: "The audio produced almost no speech. It may be silence, ambient noise, or non-speech audio. Do NOT conclude anything about what happens in it — you only know there was little or no intelligible speech."
+      };
+    }
+
+    const timeline = wordTimestamps
+      ? (data.words || []).map(w => ({ start: +w.start.toFixed(2), end: +w.end.toFixed(2), text: w.word }))
+      : (data.segments || []).map(s => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text.trim() }));
+
+    console.log(`Transcribed ${filePath}: ${Math.round(data.duration)}s, ${text.length} chars, ${timeline.length} ${wordTimestamps ? "words" : "segments"}`);
+
+    return {
+      path: filePath,
+      duration_seconds: Math.round(data.duration),
+      characters: text.length,
+      granularity: wordTimestamps ? "word" : "segment",
+      text,
+      timeline,
+      note: "Timestamps are in seconds from the start of the audio. Use them to align cuts and captions to real moments."
+    };
+  } catch (err) {
+    console.log("Whisper threw:", err.message);
+    return { error: "Transcription request failed: " + err.message,
+      instruction: "No transcript was produced." };
+  }
+}
+
 async function runDailyDigest() {
   console.log("=== Daily digest starting", new Date().toLocaleString());
 
@@ -1608,6 +1691,18 @@ const productionTools = [
       },
       required: ["text"]
     }
+  },
+  {
+    name: "transcribe_audio",
+    description: "Transcribe an audio or video file to timestamped text using Whisper. Use on bodycam audio to find story beats, or on a generated voiceover to get caption timings. Returns full text plus a timeline of segments (or words) with start/end times in seconds.",
+    input_schema: {
+      type: "object",
+      properties: {
+        file_path: { type: "string", description: "Path to the audio file, e.g. ./voiceovers/case-2021-0003097-take1.mp3" },
+        word_timestamps: { type: "boolean", description: "True for per-word timings (for captions). False or omitted for per-segment timings (for understanding). Default false." }
+      },
+      required: ["file_path"]
+    }
   }
 ];
 
@@ -1759,6 +1854,8 @@ if (block.name === "list_events") {
                 result = await checkVideoReleases();
               } else if (block.name === "generate_voiceover") {
                 result = await generateVoiceover(block.input.text, block.input.filename);  
+              } else if (block.name === "transcribe_audio") {
+                result = await transcribeAudio(block.input.file_path, block.input.word_timestamps);
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {
