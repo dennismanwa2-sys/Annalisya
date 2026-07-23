@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Letters</title>
+  <link rel="stylesheet" href="letters.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <h1>Letters</h1>
+      <div id="view-toggle">
+        <button id="write-tab" class="tab active">Write</button>
+        <button id="read-tab" class="tab">Read</button>
+        <a href="/" class="tab" id="home-link">Home</a>
+      </div>
+    </header>
+
+    <!-- WRITE VIEW -->
+    <div id="write-view">
+      <div id="compose-card">
+        <textarea id="letter-body" placeholder="Write as much as you want..."></textarea>
+
+        <div id="compose-tools">
+          <div class="tool-row">
+            <span class="tool-label">Background</span>
+            <div id="swatches"></div>
+          </div>
+
+          <div class="tool-row">
+            <label class="file-btn">
+              Add a photo
+              <input type="file" id="photo-input" accept="image/*" hidden />
+            </label>
+            <label class="file-btn">
+              Background image
+              <input type="file" id="bg-input" accept="image/*" hidden />
+            </label>
+          </div>
+
+          <div id="attachments"></div>
+        </div>
+
+        <button id="send-btn">Send it</button>
+        <div id="compose-status"></div>
+      </div>
+    </div>
+
+    <!-- READ VIEW -->
+    <div id="read-view" style="display: none;">
+      <div id="letters-list"></div>
+    </div>
+  </div>
+
+  <script src="letters.js"></script>
+</body>
+</html>

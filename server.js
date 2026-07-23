@@ -1,6 +1,7 @@
 // === Load tools and secrets ===
 require("dotenv").config();
 const express = require("express");
+const multer = require("multer");
 const Anthropic = require("@anthropic-ai/sdk");
 
 // === Set up Supabase ===
@@ -1115,6 +1116,140 @@ const FEED = "https://vimeo.com/user51379210/videos/rss";
   };
 }
 
+// === Letters ===
+const letterUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }
+});
+
+async function uploadLetterImage(file, prefix) {
+  const ext = (file.originalname.split(".").pop() || "jpg").toLowerCase();
+  const safeExt = /^(jpg|jpeg|png|gif|webp|heic)$/.test(ext) ? ext : "jpg";
+  const path = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+
+  const { error } = await supabase.storage
+    .from("letters")
+    .upload(path, file.buffer, { contentType: file.mimetype, upsert: false });
+
+  if (error) {
+    console.log("Letter image upload failed:", error.message);
+    return { error: error.message };
+  }
+
+console.log(`Uploaded letter image: ${path} (${Math.round(file.size / 1024)} KB)`);
+  return { url: path };}
+
+async function signLetterImages(letter) {
+  if (!letter) return letter;
+  const sign = async (p) => {
+    if (!p) return null;
+    const { data, error } = await supabase.storage.from("letters").createSignedUrl(p, 3600);
+    if (error) { console.log("Sign failed:", p, error.message); return null; }
+    return data.signedUrl;
+  };
+  return {
+    ...letter,
+    image_url: await sign(letter.image_url),
+    bg_image_url: await sign(letter.bg_image_url)
+  };
+}
+
+app.post("/api/letters", letterUpload.fields([
+  { name: "image", maxCount: 1 },
+  { name: "bg_image", maxCount: 1 }
+]), async (req, res) => {
+  try {
+    if (req.body.password !== process.env.APP_PASSWORD) {
+      return res.status(401).json({ error: "Wrong password" });
+    }
+
+    const body = (req.body.body || "").trim();
+    if (!body) return res.status(400).json({ error: "A letter needs some words in it." });
+
+    let imageUrl = null;
+    let bgImageUrl = null;
+
+    if (req.files?.image?.[0]) {
+      const up = await uploadLetterImage(req.files.image[0], "photo");
+      if (up.error) return res.status(500).json({ error: "Photo upload failed: " + up.error });
+      imageUrl = up.url;
+    }
+
+    if (req.files?.bg_image?.[0]) {
+      const up = await uploadLetterImage(req.files.bg_image[0], "bg");
+      if (up.error) return res.status(500).json({ error: "Background upload failed: " + up.error });
+      bgImageUrl = up.url;
+    }
+
+    const { data, error } = await supabase
+      .from("letters")
+      .insert({
+        body,
+        image_url: imageUrl,
+        bg_color: req.body.bg_color || null,
+        bg_image_url: bgImageUrl
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.log("Letter insert failed:", error.message);
+      return res.status(500).json({ error: error.message });
+    }
+
+    console.log(`New letter saved (${body.length} chars${imageUrl ? ", with photo" : ""})`);
+    res.json({ success: true, letter: data });
+  } catch (err) {
+    console.log("Letter POST threw:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/api/letters", async (req, res) => {
+  if (req.query.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { data, error } = await supabase
+    .from("letters")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ letters: data || [] });
+});
+
+app.get("/api/letters/latest-unread", async (req, res) => {
+  if (req.query.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { data, error } = await supabase
+    .from("letters")
+    .select("*")
+    .eq("is_read", false)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ letter: data && data.length ? data[0] : null });
+});
+
+app.post("/api/letters/:id/read", async (req, res) => {
+  if (req.body.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { error } = await supabase
+    .from("letters")
+    .update({ is_read: true })
+    .eq("id", req.params.id);
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ success: true });
+});
+
+app.get("/letters", (req, res) => {
+  res.sendFile(__dirname + "/letters.html");
+});
+
 // === Text-to-speech (ElevenLabs) ===
 const TTS_CHAR_LIMIT = 2000;
 
@@ -2019,7 +2154,6 @@ app.get("/memories", async (req, res) => {
 });
 
 // === Document upload for RAG ===
-const multer = require("multer");
 const pdfParse = require("pdf-parse");
 const upload = multer({ storage: multer.memoryStorage() });
 
