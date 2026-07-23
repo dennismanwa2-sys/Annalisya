@@ -1115,6 +1115,90 @@ const FEED = "https://vimeo.com/user51379210/videos/rss";
   };
 }
 
+// === Text-to-speech (ElevenLabs) ===
+const TTS_CHAR_LIMIT = 2000;
+
+async function generateVoiceover(text, filename) {
+  if (!process.env.ELEVENLABS_API_KEY) return { error: "ELEVENLABS_API_KEY is not set in .env" };
+  if (!process.env.ELEVENLABS_VOICE_ID) return { error: "ELEVENLABS_VOICE_ID is not set in .env" };
+
+  const clean = (text || "").trim();
+  if (!clean) return { error: "No script text provided." };
+
+  if (clean.length > TTS_CHAR_LIMIT) {
+    return {
+      error: "SCRIPT TOO LONG",
+      chars: clean.length,
+      limit: TTS_CHAR_LIMIT,
+      instruction: `This script is ${clean.length} characters, over the ${TTS_CHAR_LIMIT} cap. Every character spends monthly quota. Shorten the script and call again — do NOT split it across multiple calls to get around the limit.`
+    };
+  }
+
+  const safeName = (filename || "voiceover")
+    .replace(/[^a-z0-9._-]/gi, "_")
+    .replace(/\.mp3$/i, "") + ".mp3";
+
+  const dir = "./voiceovers";
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+  const outPath = `${dir}/${safeName}`;
+
+  try {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${process.env.ELEVENLABS_VOICE_ID}`,
+      {
+        method: "POST",
+        headers: {
+          "xi-api-key": process.env.ELEVENLABS_API_KEY,
+          "Content-Type": "application/json",
+          "Accept": "audio/mpeg"
+        },
+        body: JSON.stringify({
+          text: clean,
+          model_id: "eleven_multilingual_v2",
+          voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+        }),
+        signal: AbortSignal.timeout(60000)
+      }
+    );
+
+    if (!res.ok) {
+      let detail = "";
+      try { detail = JSON.stringify(await res.json()); } catch { detail = await res.text(); }
+      console.log("TTS failed:", res.status, detail.slice(0, 300));
+      return {
+        error: "TTS FAILED",
+        status: res.status,
+        detail: detail.slice(0, 300),
+        instruction: "No audio was generated. Do not claim a voiceover exists."
+      };
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+
+    if (buffer.length < 1000) {
+      console.log("TTS returned suspiciously small file:", buffer.length, "bytes");
+      return {
+        error: "TTS returned only " + buffer.length + " bytes — that is not real audio.",
+        instruction: "Do not treat this as a successful voiceover."
+      };
+    }
+
+    fs.writeFileSync(outPath, buffer);
+    console.log(`Voiceover: ${clean.length} chars -> ${outPath} (${Math.round(buffer.length / 1024)} KB)`);
+
+    return {
+      saved: true,
+      path: outPath,
+      characters_used: clean.length,
+      file_size_kb: Math.round(buffer.length / 1024),
+      note: "Character count is monthly quota spent. Free tier is roughly 10,000 characters per month."
+    };
+  } catch (err) {
+    console.log("TTS threw:", err.message);
+    return { error: "TTS request failed: " + err.message, instruction: "No audio was generated." };
+  }
+}
+
 async function runDailyDigest() {
   console.log("=== Daily digest starting", new Date().toLocaleString());
 
@@ -1291,6 +1375,8 @@ const calendarTools = [
     }
   }
 ];
+
+
 
 const gmailTools = [
   {
@@ -1510,6 +1596,21 @@ const sourcingTools = [
   }
 ];
 
+const productionTools = [
+  {
+    name: "generate_voiceover",
+    description: "Turn narration text into an mp3 voiceover file using ElevenLabs. Use when Dennis asks for a voiceover of a script. Keep scripts short — every character spends limited monthly quota. Returns the file path and the characters used.",
+    input_schema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "The narration script to speak aloud." },
+        filename: { type: "string", description: "Base name for the file, e.g. 'case-2024-0003052-take1'. No extension needed." }
+      },
+      required: ["text"]
+    }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -1576,7 +1677,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...documentTools,
           ...journalTools,
           ...researchTools,
-          ...sourcingTools
+          ...sourcingTools,
+          ...productionTools
         ]
       });
 
@@ -1655,6 +1757,8 @@ if (block.name === "list_events") {
                 result = await getCaseDetails(block.input.case_url);
               } else if (block.name === "check_video_releases") {
                 result = await checkVideoReleases();
+              } else if (block.name === "generate_voiceover") {
+                result = await generateVoiceover(block.input.text, block.input.filename);  
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {

@@ -8,3 +8,7 @@ node_modules/
 # OS junk
 .DS_Store
 Thumbs.db
+
+voiceovers/
+*.mp3
+*.mp4
