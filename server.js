@@ -121,6 +121,20 @@ res.send("Annalisya is now connected to your Google account! You can close this 
   }
 });
 
+app.get("/cron/daily", async (req, res) => {
+  if (!process.env.CRON_SECRET || req.query.key !== process.env.CRON_SECRET) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  res.json({ started: true, at: new Date().toISOString() });
+
+  try {
+    await runDailyDigest();
+  } catch (e) {
+    console.log("Daily digest threw:", e.message);
+  }
+});
+
 // === Spotify OAuth setup ===
 const SPOTIFY_SCOPES = [
   "user-read-currently-playing",
@@ -799,6 +813,371 @@ async function getRecentJournal(count) {
   };
 }
 
+async function checkSources() {
+  const SOURCES = [
+    { name: "Chicago COPA", url: "https://www.chicagocopa.org/data-cases/case-portal/" }
+  ];
+
+  const allNew = [];
+
+  for (const source of SOURCES) {
+    const rows = [];
+    let colIndex = {};
+
+    try {
+      const res = await fetch(source.url, {
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; Annalisya/1.0)" },
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!res.ok) {
+        allNew.push({ source: source.name, error: `Page returned status ${res.status}` });
+        continue;
+      }
+
+      const $ = cheerio.load(await res.text());
+
+      // The table that actually contains case links — not just the first table.
+      const table = $("table").filter((i, el) => $(el).find('a[href*="/case/"]').length > 0).first();
+      if (!table.length) {
+        allNew.push({ source: source.name, error: "No case table found — layout may have changed. Do not assume 'no new cases.'" });
+        continue;
+      }
+
+      // Map column names to positions from the header row.
+      table.find("tr").first().find("th, td").each((i, el) => {
+        const label = $(el).text().trim().replace(/:$/, "");
+        if (label) colIndex[label] = i;
+      });
+
+      table.find("tr").each((i, tr) => {
+        const link = $(tr).find('a[href*="/case/"]').first();
+        if (!link.length) return;
+
+        const logNumber = link.text().trim();
+        if (!/^\d{4}-\d{7}$/.test(logNumber)) return;
+
+        const href = link.attr("href") || "";
+        const caseUrl = href.startsWith("http") ? href : "https://www.chicagocopa.org" + href;
+
+        const cells = $(tr).find("td, th");
+        const cell = (name) => {
+          const idx = colIndex[name];
+          if (idx === undefined) return null;
+          const v = $(cells[idx]).text().trim();
+          return v && v !== "-" ? v : "";
+        };
+
+        rows.push({
+          logNumber,
+          caseUrl,
+          incident_date: cell("Incident Date & Time"),
+          district: cell("District of Occurrence"),
+          transparency_release_date: cell("Transparency Release Date"),
+          closed_date: cell("Closed Date"),
+          fsr_posted: cell("FSR/Memo Posted Date")
+        });
+      });
+
+      console.log(`Parsed ${rows.length} rows from ${source.name}. Columns: ${Object.keys(colIndex).join(" | ")}`);
+    } catch (e) {
+      allNew.push({ source: source.name, error: "fetch threw: " + e.message });
+      continue;
+    }
+
+    if (rows.length === 0) {
+      allNew.push({ source: source.name, error: "Table found but no case rows parsed — layout may have changed. Do not assume 'no new cases.'" });
+      continue;
+    }
+
+    if (colIndex["Transparency Release Date"] === undefined) {
+      allNew.push({ source: source.name, error: "The 'Transparency Release Date' column is missing — the video signal is unavailable this run. Do not report any case as having or not having video based on this check." });
+    }
+
+    for (const r of rows) {
+      const { data: existing } = await supabase
+        .from("seen_releases")
+        .select("id")
+        .eq("url", r.caseUrl)
+        .maybeSingle();
+      if (existing) continue;
+
+      await supabase.from("seen_releases").insert({
+        source: source.name,
+        title: r.logNumber,
+        url: r.caseUrl
+      });
+
+      allNew.push({
+        source: source.name,
+        ...r,
+        likely_has_video: r.transparency_release_date ? true : false
+      });
+    }
+  }
+
+  const errors = allNew.filter(x => x.error);
+  const fresh = allNew.filter(x => !x.error);
+  const withVideo = fresh.filter(x => x.likely_has_video);
+
+  return {
+    checked: SOURCES.map(s => s.name),
+    new_count: fresh.length,
+    likely_video_count: withVideo.length,
+    new_releases: fresh,
+    errors: errors.length ? errors : undefined,
+    signal_note: "likely_has_video is INFERRED from a non-empty Transparency Release Date, not verified. Confirm with get_case_details before treating a case as having footage.",
+    note: fresh.length === 0 && errors.length === 0 ? "No new cases since last check." : undefined
+  };
+}
+
+async function getCaseDetails(caseUrl) {
+  if (!/^https:\/\/www\.chicagocopa\.org\/case\//i.test(caseUrl)) {
+    return { error: "Not a COPA case URL." };
+  }
+
+  let $, html;
+  try {
+    const res = await fetch(caseUrl, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; Annalisya/1.0)" },
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) {
+      console.log("Case fetch failed:", caseUrl, "status", res.status);
+      return { error: "FETCH FAILED", url: caseUrl, status: res.status,
+        instruction: "You did NOT read this case page. Do not describe its contents." };
+    }
+    html = await res.text();
+    $ = cheerio.load(html);
+  } catch (e) {
+    console.log("Case fetch threw:", caseUrl, e.message);
+    return { error: "FETCH FAILED", url: caseUrl, reason: e.message };
+  }
+
+  // Metadata table: label/value cell pairs
+  const meta = {};
+  $("tr").each((i, row) => {
+    const cells = $(row).find("th, td");
+    if (cells.length === 2) {
+      const label = $(cells[0]).text().trim().replace(/:$/, "");
+      const value = $(cells[1]).text().trim();
+      if (label && value) meta[label] = value;
+    }
+  });
+
+  const documents = [];
+  const media = [];
+
+  $("a").each((i, el) => {
+    const href = ($(el).attr("href") || "").trim();
+    const label = $(el).text().trim();
+    if (href && /\.pdf(\?|$)/i.test(href)) {
+      documents.push({ label: label || "PDF", url: href });
+    }
+  });
+
+  // Scan raw HTML, not DOM attributes — COPA's Vimeo embeds are often
+  // lazy-loaded (data-src) or JS-injected, so src-only checks miss them.
+  const vimeoIds = [...html.matchAll(/(?:player\.)?vimeo\.com\/(?:video\/)?(\d{6,})/gi)].map(m => m[1]);
+  [...new Set(vimeoIds)].forEach(id => {
+    media.push({ label: "Vimeo video", url: `https://vimeo.com/${id}` });
+  });
+
+  const directFiles = [...html.matchAll(/https?:\/\/[^"'\s]+\.(?:mp4|mov|m4v|webm)/gi)].map(m => m[0]);
+  [...new Set(directFiles)].forEach(u => {
+    media.push({ label: "direct video file", url: u });
+  });
+
+  const hasVideo = media.length > 0;
+  const mentionsVideo = /vimeo|youtube|\.mp4|body-?worn|bodycam|BWC/i.test(html);
+
+  console.log(`Case ${caseUrl}: ${documents.length} docs, ${media.length} media`);
+
+  return {
+    url: caseUrl,
+    log_number: meta["Log Number"] || null,
+    incident_date: meta["Incident Date & Time"] || null,
+    district: meta["District of Occurrence"] || null,
+    closed_date: meta["Closed Date"] || null,
+    fsr_posted: meta["FSR/Memo Posted Date"] || null,
+    transparency_release_date: meta["Transparency Release Date"] || null,
+    has_video: hasVideo,
+    media,
+    documents,
+    note: hasVideo
+      ? `Found ${media.length} media item(s), hosted on Vimeo or as direct files.`
+      : mentionsVideo
+        ? "No media URLs parsed, BUT the page mentions video/Vimeo/BWC. The parser may be missing the embed format — do NOT conclude this case has no footage. Report this as a parser gap."
+        : "No media found and no video references on the page. This appears to be a document-only FSR posting."
+  };
+}
+
+// === Check COPA's Vimeo RSS for new video releases ===
+async function checkVideoReleases() {
+const FEED = "https://vimeo.com/user51379210/videos/rss";
+  const SOURCE = "COPA Vimeo";
+
+  let $;
+  try {
+    const res = await fetch(FEED, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; Annalisya/1.0)" },
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!res.ok) {
+      console.log("Vimeo feed failed: status", res.status);
+      return { error: "FETCH FAILED", source: SOURCE, status: res.status,
+        instruction: "The feed did not load. Do NOT report this as 'no new videos' — you don't know." };
+    }
+    $ = cheerio.load(await res.text(), { xmlMode: true });
+  } catch (e) {
+    console.log("Vimeo feed threw:", e.message);
+    return { error: "FETCH FAILED", source: SOURCE, reason: e.message,
+      instruction: "The feed did not load. Do NOT report this as 'no new videos'." };
+  }
+
+  const items = [];
+  $("item").each((i, el) => {
+    const title = $(el).find("title").first().text().trim();
+    const link = $(el).find("link").first().text().trim();
+    const description = $(el).find("description").first().text().trim();
+    const pubDate = $(el).find("pubDate").first().text().trim();
+
+    const durAttr = $(el).find("media\\:content, content").first().attr("duration");
+    const duration = durAttr ? parseInt(durAttr, 10) : null;
+
+    const logMatch = title.match(/Log\s*#?\s*(\d{4}-\d{7})/i);
+
+    const footageType =
+      /BWC|body\s*worn/i.test(title) ? "BWC" :
+      /3rd\s*party|third\s*party/i.test(title) ? "3rd Party" :
+      /\bPOD\b/i.test(title) ? "POD" :
+      /OEMC/i.test(title) ? "OEMC" : "other";
+
+    if (link) {
+      items.push({
+        title,
+        url: link,
+        log_number: logMatch ? logMatch[1] : null,
+        description,
+        published: pubDate,
+        duration_seconds: duration,
+        duration_readable: duration ? `${Math.floor(duration / 60)}m ${duration % 60}s` : null
+      });
+    }
+  });
+
+  if (items.length === 0) {
+    return { error: "Feed loaded but no items parsed — the format may have changed. Do NOT assume there are no new videos.", source: SOURCE };
+  }
+
+  console.log(`Parsed ${items.length} items from ${SOURCE}`);
+
+  const fresh = [];
+  for (const item of items) {
+    const { data: existing } = await supabase
+      .from("seen_releases")
+      .select("id")
+      .eq("url", item.url)
+      .maybeSingle();
+    if (existing) continue;
+
+    await supabase.from("seen_releases").insert({
+      source: SOURCE,
+      title: item.title,
+      url: item.url
+    });
+
+    fresh.push(item);
+  }
+
+  // Group by case so the report is per-incident, not per-clip
+  const byCase = {};
+  for (const v of fresh) {
+    const key = v.log_number || "unknown";
+    if (!byCase[key]) byCase[key] = [];
+    byCase[key].push(v);
+  }
+
+  const cases = Object.entries(byCase).map(([log, vids]) => ({
+    log_number: log,
+    case_url: log !== "unknown" ? `https://www.chicagocopa.org/case/${log}/` : null,
+    video_count: vids.length,
+    videos: vids
+  }));
+
+  return {
+    source: SOURCE,
+    new_video_count: fresh.length,
+    new_cases: cases,
+    feed_saturated: fresh.length === items.length && items.length >= 10
+      ? "Every item in the feed was new, so there may be MORE uploads beyond the feed's 10-item window. Use get_case_details on the case page to see the full video list."
+      : undefined,
+    note: fresh.length === 0 ? "No new video releases since last check." : undefined
+  };
+}
+
+async function runDailyDigest() {
+  console.log("=== Daily digest starting", new Date().toLocaleString());
+
+  const video = await checkVideoReleases();
+  const cases = await checkSources();
+
+  const lines = [];
+  let hasNews = false;
+  let hasError = false;
+
+  if (video.error) {
+    hasError = true;
+    lines.push(`VIDEO FEED FAILED: ${video.error} ${video.reason || video.status || ""}`);
+    lines.push("This does NOT mean there was no new footage — the check did not complete.");
+  } else if (video.new_video_count > 0) {
+    hasNews = true;
+    const bwc = video.new_cases.flatMap(c => c.videos).filter(v => v.footage_type === "BWC").length;
+    lines.push(`NEW FOOTAGE — ${video.new_video_count} clip(s), ${bwc} bodycam`);
+    for (const c of video.new_cases) {
+      lines.push("");
+      lines.push(`  Case ${c.log_number} — ${c.video_count} clip(s)`);
+      if (c.case_url) lines.push(`  ${c.case_url}`);
+      for (const v of c.videos) {
+        lines.push(`    [${v.footage_type}] ${v.title} (${v.duration_readable}) — ${v.description}`);
+        lines.push(`      ${v.url}`);
+      }
+    }
+    if (video.feed_saturated) lines.push(`\n  NOTE: ${video.feed_saturated}`);
+  }
+
+  if (cases.errors) {
+    hasError = true;
+    for (const e of cases.errors) lines.push(`CASE PORTAL: ${e.error}`);
+  }
+  if (cases.new_count > 0) {
+    hasNews = true;
+    lines.push("");
+    lines.push(`NEW CASE POSTINGS — ${cases.new_count} (documents, not footage)`);
+    for (const c of cases.new_releases.slice(0, 10)) {
+      lines.push(`  ${c.logNumber} — District ${c.district || "?"} — incident ${c.incident_date || "?"}`);
+    }
+    if (cases.new_count > 10) lines.push(`  ...and ${cases.new_count - 10} more`);
+  }
+
+if (!hasNews && !hasError) {
+    await supabase.from("digest_runs").insert({ status: "no_news", detail: null });
+    console.log("Daily digest: nothing new, no email sent.");
+    return;
+  }
+
+  const subject = hasError
+    ? "Annalisya digest — A CHECK FAILED"
+    : `Annalisya digest — ${video.new_video_count || 0} new clip(s)`;
+
+  try {
+    await sendEmail(process.env.DIGEST_EMAIL, subject, lines.join("\n"));
+    await supabase.from("digest_runs").insert({ status: "emailed", detail: subject });
+    console.log("Daily digest emailed.");
+  } catch (e) {
+    await supabase.from("digest_runs").insert({ status: "email_failed", detail: e.message });
+    console.log("Daily digest FAILED to send:", e.message);
+  }
+}
 // === Document RAG functions ===
 
 // Search document chunks relevant to a question
@@ -1107,6 +1486,30 @@ const researchTools = [
   }
 ];
 
+const sourcingTools = [
+  {
+    name: "check_sources",
+    description: "Check the police bodycam/case release portals on the watchlist for new releases since the last check. Returns only NEW items, records them so they aren't reported twice, and reports any source that failed to load. Use when Dennis asks what's new, wants a sourcing check, or asks you to look for new footage.",
+    input_schema: { type: "object", properties: {} }
+  },
+  {
+    name: "get_case_details",
+    description: "Open a specific COPA case page and report what it contains: incident metadata, whether video/media is attached, and what documents are posted. Use after check_sources to find out whether a case has usable footage.",
+    input_schema: {
+      type: "object",
+      properties: {
+        case_url: { type: "string", description: "Full COPA case URL, e.g. https://www.chicagocopa.org/case/2024-0006291/" }
+      },
+      required: ["case_url"]
+    }
+  },
+  {
+    name: "check_video_releases",
+    description: "Check COPA's Vimeo feed for newly released bodycam/incident footage. This is the primary sourcing check — video releases appear here, not in the FSR case-portal stream. Returns new videos grouped by case log number, with durations and COPA's own content labels (e.g. 'During OIS', 'Gunfire audible'). Use when Dennis asks what new footage is available.",
+    input_schema: { type: "object", properties: {} }
+  }
+];
+
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY
@@ -1172,7 +1575,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...spotifyTools,
           ...documentTools,
           ...journalTools,
-          ...researchTools
+          ...researchTools,
+          ...sourcingTools
         ]
       });
 
@@ -1245,6 +1649,12 @@ if (block.name === "list_events") {
                 result = await getRecentJournal(block.input.count);
               } else if (block.name === "fetch_url") {
                 result = await fetchUrl(block.input.url);
+              } else if (block.name === "check_sources") {
+                result = await checkSources();
+              } else if (block.name === "get_case_details") {
+                result = await getCaseDetails(block.input.case_url);
+              } else if (block.name === "check_video_releases") {
+                result = await checkVideoReleases();
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {

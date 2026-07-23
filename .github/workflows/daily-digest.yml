@@ -1,0 +1,13 @@
+name: Daily digest
+
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hit the digest endpoint
+        run: curl -sS -f -m 120 "https://annalisya.onrender.com/cron/daily?key=${{ secrets.CRON_SECRET }}"

@@ -43,6 +43,9 @@ brainTab.addEventListener("click", () => {
   chatView.style.display = "none";
   brainView.style.display = "block";
   initBrain();
+  requestAnimationFrame(() => {
+    if (typeof onBrainResize === "function") onBrainResize();
+  });
 });
 
 // === Shared research discipline (used by both modes) ===
