@@ -1215,7 +1215,9 @@ app.get("/api/letters", async (req, res) => {
     .order("created_at", { ascending: false });
 
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ letters: data || [] });
+
+  const signed = await Promise.all((data || []).map(signLetterImages));
+  res.json({ letters: signed });
 });
 
 app.get("/api/letters/latest-unread", async (req, res) => {
@@ -1230,7 +1232,9 @@ app.get("/api/letters/latest-unread", async (req, res) => {
     .limit(1);
 
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ letter: data && data.length ? data[0] : null });
+
+  const letter = data && data.length ? await signLetterImages(data[0]) : null;
+  res.json({ letter });
 });
 
 app.post("/api/letters/:id/read", async (req, res) => {
