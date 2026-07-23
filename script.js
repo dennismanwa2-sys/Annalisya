@@ -243,6 +243,66 @@ uploadBtn.addEventListener("click", async () => {
   }
 });
 
+// === Letter indicator ===
+const lettersTab = document.getElementById("letters-tab");
+const letterOverlay = document.getElementById("letter-overlay");
+let unreadLetter = null;
+
+async function checkForLetters() {
+  try {
+    const res = await fetch("/api/letters/latest-unread?password=" + encodeURIComponent(appPassword));
+    if (!res.ok) return;
+    const data = await res.json();
+
+    unreadLetter = data.letter || null;
+    lettersTab.classList.toggle("has-unread", !!unreadLetter);
+  } catch (err) {
+    console.error("Letter check failed:", err);
+  }
+}
+
+function openLetter(letter) {
+  const card = document.getElementById("letter-overlay-card");
+  card.style.backgroundColor = letter.bg_color || "#1a1a1a";
+  card.style.backgroundImage = letter.bg_image_url ? `url(${letter.bg_image_url})` : "none";
+
+  document.getElementById("letter-overlay-date").textContent =
+    new Date(letter.created_at).toLocaleString();
+  document.getElementById("letter-overlay-body").textContent = letter.body;
+
+  const photo = document.getElementById("letter-overlay-photo");
+  if (letter.image_url) {
+    photo.src = letter.image_url;
+    photo.style.display = "block";
+  } else {
+    photo.style.display = "none";
+  }
+
+  letterOverlay.classList.add("visible");
+}
+
+document.getElementById("letter-close").addEventListener("click", async () => {
+  letterOverlay.classList.remove("visible");
+
+  if (unreadLetter) {
+    try {
+      await fetch(`/api/letters/${unreadLetter.id}/read`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: appPassword })
+      });
+    } catch (err) {
+      console.error("Mark-read failed:", err);
+    }
+    unreadLetter = null;
+    lettersTab.classList.remove("has-unread");
+    checkForLetters();   // in case there's another one behind it
+  }
+});
+
+checkForLetters();
+setInterval(checkForLetters, 60000);
+
 // === Status bar: weather + now playing ===
 async function loadStatusBar() {
   // Weather

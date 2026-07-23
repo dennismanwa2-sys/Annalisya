@@ -15,7 +15,8 @@
         <button id="chat-tab" class="tab active">Chat</button>
         <button id="brain-tab" class="tab">Brain</button>
         <button id="study-tab" class="tab">Study</button>
-      </div>
+        <a href="/letters" class="tab" id="letters-tab">Letters</a>
+      </div>      
     </header>
 
 <div id="status-bar">
@@ -59,9 +60,21 @@
       </footer>
     </div>
 
-    <!-- BRAIN VIEW (hidden by default) -->
+<!-- BRAIN VIEW (hidden by default) -->
     <div id="brain-view" style="display: none;">
       <div id="brain-container"></div>
+    </div>
+
+    <!-- LETTER OVERLAY -->
+    <div id="letter-overlay">
+      <div id="letter-overlay-card">
+        <div id="letter-overlay-inner">
+          <div id="letter-overlay-date"></div>
+          <div id="letter-overlay-body"></div>
+          <img id="letter-overlay-photo" />
+        </div>
+        <button id="letter-close">Close</button>
+      </div>
     </div>
   </div>
 
