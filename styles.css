@@ -343,11 +343,6 @@ body {
   animation: letterGlow 2s ease-in-out infinite;
 }
 
-@keyframes letterGlow {
-  0%, 100% { box-shadow: 0 0 0 rgba(224, 113, 155, 0); }
-  50% { box-shadow: 0 0 14px 3px rgba(224, 113, 155, 0.8); }
-}
-
 #letter-overlay {
   display: none;
   position: fixed;
@@ -404,3 +399,23 @@ body {
   cursor: pointer;
   font-family: inherit;
 }
+
+#letter-chip {
+  display: none;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  background: #e0719b;
+  border-radius: 50%;
+  width: 42px;
+  height: 42px;
+  line-height: 42px;
+  text-align: center;
+  font-size: 20px;
+  cursor: pointer;
+  animation: letterGlow 2s ease-in-out infinite;
+}
+
+#letter-chip.visible { display: block; }

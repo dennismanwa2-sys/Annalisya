@@ -248,18 +248,23 @@ const lettersTab = document.getElementById("letters-tab");
 const letterOverlay = document.getElementById("letter-overlay");
 let unreadLetter = null;
 
+const letterChip = document.getElementById("letter-chip");
+
 async function checkForLetters() {
   try {
     const res = await fetch("/api/letters/latest-unread?password=" + encodeURIComponent(appPassword));
     if (!res.ok) return;
     const data = await res.json();
-
     unreadLetter = data.letter || null;
-    lettersTab.classList.toggle("has-unread", !!unreadLetter);
+    letterChip.classList.toggle("visible", !!unreadLetter);
   } catch (err) {
     console.error("Letter check failed:", err);
   }
 }
+
+letterChip.addEventListener("click", () => {
+  if (unreadLetter) openLetter(unreadLetter);
+});
 
 function openLetter(letter) {
   const card = document.getElementById("letter-overlay-card");
@@ -295,7 +300,7 @@ document.getElementById("letter-close").addEventListener("click", async () => {
       console.error("Mark-read failed:", err);
     }
     unreadLetter = null;
-    lettersTab.classList.remove("has-unread");
+    letterChip.classList.remove("visible");
     checkForLetters();   // in case there's another one behind it
   }
 });
