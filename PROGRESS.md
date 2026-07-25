@@ -17,6 +17,9 @@ Local: C:\Users\denni\Dev\Annalysia  (moved out of OneDrive — do not move back
 - OpenWeatherMap for weather
 - cheerio for HTML text extraction
 - Render free tier (Oregon), auto-deploys on push to main
+- OpenAI Whisper API (transcription), ElevenLabs (TTS), ffmpeg 8.1.2 (local only)
+- worker.js — a SEPARATE process from server.js, runs on the laptop in its own
+  terminal, polls Supabase for render/upload jobs. NOT deployed to Render.
 
 ---
 
@@ -32,6 +35,9 @@ OPENWEATHER_API_KEY
 Redirect URIs differ between local and Render. On Render they must be the
 live https URL. Locally, Spotify requires `http://127.0.0.1:3000/spotify/callback`
 — Spotify rejects the word "localhost".
+
+CRON_SECRET, DIGEST_EMAIL, ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID,
+OPENAI_API_KEY, FFMPEG_PATH (optional, falls back to PATH)
 
 ---
 
@@ -49,6 +55,11 @@ Do not turn RLS off — Supabase emails a critical security warning if you do.
 | `spotify_tokens` | single row, id=1 | — |
 | `app_pins` | bcrypt PIN hash, id=1 | — |
 
+| `letters` | girlfriend's letters, private bucket + signed URLs | — |
+| `seen_releases` | dedup for the bodycam sourcing monitors | — |
+| `digest_runs` | logs each daily digest run (no_news/emailed/email_failed) | — |
+| `video_jobs` | one row per clip through the pipeline | — |
+| `claims` | evidence file per case, supports/complicates/disputed | — |
 ---
 
 ## Features
@@ -75,6 +86,55 @@ Do not turn RLS off — Supabase emails a critical security warning if you do.
   `STUDY_PROMPT` — Socratic tutoring, hints before answers.
 - **Research agent.** `fetch_url` reads full web pages. `RESEARCH_RULES` is
   appended to *both* prompts and governs how sources are weighed and cited.
+## Bodycam pipeline (source → YouTube)
+
+The largest feature. Turns Chicago COPA police bodycam into vertical captioned
+shorts, with a human approval gate before anything publishes.
+
+- **Sourcing.** check_sources (COPA case portal), check_video_releases (COPA
+  Vimeo RSS — the PRIMARY check, video releases don't appear in the portal
+  stream), get_case_details (opens a case page, lists docs + Vimeo clips).
+  Vimeo has no titles on the case page — oEmbed JSON has them, but fetch_url
+  can't read JSON, so titles come via browser/curl. Downloads are manual
+  (no tool can pull from Vimeo); 720p max.
+- **Daily digest cron.** /cron/daily (CRON_SECRET auth, responds immediately
+  then works so Render cold start doesn't blow the timeout) runs both checks
+  and emails DIGEST_EMAIL. GitHub Actions pings it daily. digest_runs table
+  is the only alarm that survives a broken emailer.
+- **Understanding.** extract_audio (ffmpeg → 16kHz mono mp3), transcribe_audio
+  (Whisper, 25MB cap, word or segment timestamps). Hallucination guard: if
+  unique/total segments < 0.25, flag LIKELY HALLUCINATED — speechless clips
+  return a looped phrase (Welsh YouTube sign-off). Consequence: only BWC
+  footage works, not 3rd-party surveillance.
+- **Claims.** save_claim / get_claims. Each fact carries source, date,
+  verified (true ONLY if Dennis confirmed by ear), and supports_angle
+  (supports/complicates/disputed/context). get_claims warns if a case has
+  supporting claims but nothing complicating — structural guard against a
+  one-sided file.
+- **Jobs.** update_job / get_jobs. Status: downloaded → extracted →
+  transcribed → scripted → voiced → rendered → awaiting_approval → approved →
+  uploading → uploaded (or rejected). A skipped step is a stuck row, not a
+  fabricated success.
+- **Render (worker.js).** Vertical 9:16 scale-and-pad with blurred fill,
+  timed drawtext captions from buildCaptionFilters (word-level, breaks on
+  gaps > 1s), audio ducking (BWC audio breathes, ducks under narration,
+  returns). Worker polls video_jobs, claims atomically, renders to ./renders/,
+  marks awaiting_approval. Failure returns job to queue with a note.
+- **Approval gate.** /review page — watch each render, approve or reject.
+  Reject is a hard stop with reason saved. NOT PIN-gated (deliberate).
+  Guarded so a job can't be double-decided.
+- **YouTube upload (worker.js).** Approved jobs upload PRIVATE, tagged
+  containsSyntheticMedia: true, #Shorts. Worker polls 'approved', uploads,
+  marks 'uploaded'. You publish by hand in Studio — a second human gate.
+
+## Letters (for girlfriend)
+
+Separate letters.html/js page behind APP_PASSWORD only, NO PIN. She writes
+letters (any length, photo, custom bg color/image), Dennis gets a glowing 💌
+chip on the main page when one is unread. PRIVATE Supabase bucket + signed
+URLs (1hr). Plain "Letters" nav link for both to write; chip only Dennis sees.
+The /letters read view does NOT mark read, so her browsing sent letters
+doesn't clear his chip.
 
 ---
 
@@ -110,9 +170,35 @@ Do not turn RLS off — Supabase emails a critical security warning if you do.
   - **Changing your Google password invalidates the refresh token.** Calendar and
   Gmail will fail with an auth error. Fix: visit /authorize again, approve, confirm
   a new row lands in google_tokens. Same applies to Spotify.
+
+  - **Re-authorizing silently reuses old scopes.** Adding a scope (e.g.
+  youtube.upload) and re-visiting /authorize does NOT re-prompt — Google hands
+  back a token with the OLD scopes. Fix: revoke at
+  myaccount.google.com/permissions first, THEN /authorize forces full consent.
+- **Each Google API is enabled per-project.** youtube.upload scope isn't enough
+  — the YouTube Data API must be turned on in Cloud Console, and takes a few
+  minutes to propagate.
+- **ffmpeg PATH doesn't refresh in a running process.** After installing ffmpeg,
+  a running node OR a VS Code terminal keeps its old PATH. Fully restart VS Code,
+  not just the terminal. Or set FFMPEG_PATH explicitly.
+- **ffmpeg drawtext needs an explicit fontfile on Windows** —
+  `fontfile='C\:/Windows/Fonts/arial.ttf'` (note the escaped colon), or it
+  throws "Cannot load default config file".
 ---
 
 ## Lessons
+### The fabrication rule over-fires into false confessions
+
+The "never report a tool result you didn't produce" rule started running
+backwards: Anna apologized for "never calling" extract_audio when the mp3 was
+on disk and the terminal logged the call. A false confession is a fabrication
+too. Added a clause: don't apply it backwards — check the actual result before
+retracting a call that succeeded.
+
+The cure both times was the same: go to GROUND TRUTH — the terminal, the
+filesystem, the raw tool output — not Anna's account of herself. When she and
+the evidence disagree, the evidence wins. This happened repeatedly; it's an
+operating procedure now, not a one-off.
 
 ### Fabricated tool results appear at the end of long chains
 
@@ -217,3 +303,33 @@ Known, not urgent, written down so they don't ambush me later.
   and "Takes STAT 3011" both live in the table. Fix is semantic dedup (embed,
   compare similarity), not another phrasing rule — the table will always find
   a new way to word the same fact.
+
+  
+## Bodycam pipeline — what's proven vs. partial
+
+PROVEN: every stage runs and was individually tested. Sourcing, transcription
+(+ hallucination guard), claims, render layers, caption function (via
+`node worker.js --captions`), approval gate, YouTube upload (tested live on a
+placeholder render — uploaded private, deleted after).
+
+PARTIAL / NOT WIRED:
+- Transcript-on-job → caption render never confirmed end to end. The caption
+  FUNCTION is proven; the plumbing from a job row into a real render is not.
+  The only true test needs a clip with real speech — and the only such clips
+  available are real deaths, which I decided not to render. So this is blocked
+  by choice, not by a bug.
+- No save_script tool — narration/title/tags live in chat, not on the job.
+- Story-scoring and redaction-flagging are Anna reading transcripts by prompt,
+  not dedicated tools.
+
+DEFERRED (need a published video first, or are their own project):
+- Analytics learning loop, upload scheduling, intro/outro bookends.
+- Multi-state sourcing beyond Chicago/COPA — every source is its own parser.
+
+## The judgment that isn't in the code
+
+The pipeline can turn a real person's death into a monetized short in minutes.
+Reed, French, Rivera — every case COPA releases video for is a killing. The
+thing that stops the machine from making those isn't a tool or a rule — it's
+the decision to look at the footage and say "the machine can, but I shouldn't."
+The approval gate exists to force that pause. Build nothing that removes it.

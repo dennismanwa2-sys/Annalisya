@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Review</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background: #0f0f0f; color: #e8e8e8; }
+    #app { max-width: 700px; margin: 0 auto; padding: 20px; }
+    h1 { font-size: 22px; margin-bottom: 6px; }
+    .sub { color: #888; font-size: 14px; margin-bottom: 24px; }
+    .job {
+      background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 16px;
+      padding: 18px; margin-bottom: 20px;
+    }
+    .job-meta { font-size: 13px; color: #aaa; margin-bottom: 12px; line-height: 1.6; }
+    .job-meta strong { color: #e8e8e8; }
+    video { width: 100%; border-radius: 12px; background: #000; margin-bottom: 14px; }
+    .btns { display: flex; gap: 10px; }
+    button {
+      flex: 1; border: none; border-radius: 10px; padding: 13px;
+      font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit;
+    }
+    .approve { background: #2a9d5c; color: white; }
+    .reject { background: #c0392b; color: white; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .empty { color: #888; text-align: center; padding: 50px 0; }
+    .status-msg { font-size: 13px; margin-top: 10px; text-align: center; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <h1>Review queue</h1>
+    <div class="sub">Watch each render, then approve or reject. Nothing publishes without approval.</div>
+    <div id="list"><div class="empty">Loading...</div></div>
+  </div>
+
+  <script>
+    const pw = window.prompt("Password:") || "";
+    const list = document.getElementById("list");
+
+    async function load() {
+      try {
+        const res = await fetch("/api/review-queue?password=" + encodeURIComponent(pw));
+        const data = await res.json();
+        if (!data.jobs || data.jobs.length === 0) {
+          list.innerHTML = "<div class='empty'>Nothing awaiting review.</div>";
+          return;
+        }
+        list.innerHTML = "";
+        data.jobs.forEach(renderJob);
+      } catch (e) {
+        list.innerHTML = "<div class='empty'>Couldn't load: " + e.message + "</div>";
+      }
+    }
+
+    function renderJob(job) {
+      const card = document.createElement("div");
+      card.className = "job";
+
+      const videoSrc = job.output_path ? job.output_path.replace("./renders", "/renders") : null;
+
+      card.innerHTML = `
+        <div class="job-meta">
+          <strong>Case ${job.case_number || "—"}</strong> · ${job.footage_type || "?"}<br>
+          Source: ${job.source_url || "—"}<br>
+          Rendered: ${new Date(job.updated_at).toLocaleString()}
+        </div>
+        ${videoSrc
+          ? `<video controls src="${videoSrc}"></video>`
+          : `<div class="empty">No output file on this job.</div>`}
+        <div class="btns">
+          <button class="approve">Approve</button>
+          <button class="reject">Reject</button>
+        </div>
+        <div class="status-msg"></div>
+      `;
+
+      const msg = card.querySelector(".status-msg");
+      const approveBtn = card.querySelector(".approve");
+      const rejectBtn = card.querySelector(".reject");
+
+      approveBtn.onclick = () => decide(job.id, "approve", null, card, msg);
+      rejectBtn.onclick = () => {
+        const reason = window.prompt("Reason for rejecting (optional):") || "";
+        decide(job.id, "reject", reason, card, msg);
+      };
+
+      list.appendChild(card);
+    }
+
+    async function decide(id, decision, reason, card, msg) {
+      card.querySelectorAll("button").forEach(b => b.disabled = true);
+      msg.textContent = decision === "approve" ? "Approving..." : "Rejecting...";
+      try {
+        const res = await fetch(`/api/review/${id}/decide`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: pw, decision, reason })
+        });
+        const data = await res.json();
+        if (data.success) {
+          msg.textContent = decision === "approve" ? "✓ Approved" : "✗ Rejected";
+          setTimeout(() => card.remove(), 1200);
+        } else {
+          msg.textContent = "Error: " + (data.error || "failed");
+          card.querySelectorAll("button").forEach(b => b.disabled = false);
+        }
+      } catch (e) {
+        msg.textContent = "Error: " + e.message;
+        card.querySelectorAll("button").forEach(b => b.disabled = false);
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>

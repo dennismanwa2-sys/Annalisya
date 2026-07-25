@@ -1,0 +1,101 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  background: #f4f1ea;
+  color: #1a1a1a;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.5;
+}
+
+#paper { max-width: 780px; margin: 0 auto; padding: 24px 20px 60px; }
+
+#masthead { text-align: center; margin-bottom: 24px; }
+.rule-top { border-top: 3px solid #1a1a1a; }
+.rule-bottom { border-top: 1px solid #1a1a1a; border-bottom: 3px solid #1a1a1a; height: 3px; margin-top: 6px; }
+
+#masthead h1 {
+  font-size: 58px;
+  font-weight: 900;
+  letter-spacing: -1px;
+  padding: 8px 0 4px;
+  font-family: Georgia, serif;
+}
+
+.masthead-sub {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12px; text-transform: uppercase; letter-spacing: 1px;
+  padding: 6px 4px; color: #444;
+}
+.masthead-sub a { color: #444; text-decoration: none; }
+
+#banner:not(:empty) {
+  background: #8a1c1c; color: #fff; padding: 10px 14px; margin-bottom: 20px;
+  font-size: 13px; text-align: center; border-radius: 2px;
+}
+
+.story {
+  border-bottom: 1px solid #cfc9ba;
+  padding: 20px 0;
+}
+.story:first-child { padding-top: 4px; }
+
+/* Lead story — first Ring 1 gets big treatment */
+.story.lead .headline { font-size: 32px; line-height: 1.15; }
+.story.lead .summary { font-size: 17px; }
+
+.badges { margin-bottom: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.stage {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+  font-family: Arial, sans-serif; font-weight: 700;
+  padding: 2px 8px; border-radius: 2px;
+}
+.stage.proposed          { background: #e8e2d0; color: #6b5d2f; }
+.stage.passed_one_chamber{ background: #d9e2ec; color: #2c4a6b; }
+.stage.finalized         { background: #cfe3d4; color: #1f5130; }
+.stage.effective         { background: #1f5130; color: #fff; }
+
+.ring {
+  font-size: 11px; font-family: Arial, sans-serif; color: #8a1c1c; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.5px;
+}
+.topic-tag {
+  font-size: 11px; font-family: Arial, sans-serif; background: #1a1a1a; color: #fff;
+  padding: 2px 8px; border-radius: 2px; text-transform: uppercase;
+}
+
+.headline { font-size: 23px; font-weight: 700; line-height: 1.2; margin-bottom: 6px; }
+.summary { font-size: 15px; margin-bottom: 10px; }
+
+.consequence {
+  font-size: 13px; color: #444; font-style: italic;
+  border-left: 3px solid #cfc9ba; padding-left: 10px; margin-bottom: 10px;
+}
+
+.contested {
+  background: #f9f5e9; border: 1px solid #e0d8c0; border-radius: 3px;
+  padding: 10px 12px; margin-bottom: 10px; font-size: 14px;
+}
+.contested .claim::before { content: "Claimed: "; font-weight: 700; }
+.contested .counter::before { content: "Text says: "; font-weight: 700; }
+.contested .counter { margin-top: 4px; }
+
+.source { font-size: 12px; font-family: Arial, sans-serif; color: #555; }
+.source a { color: #8a1c1c; }
+.corrob { font-size: 12px; font-family: Arial, sans-serif; color: #777; margin-top: 3px; }
+
+.loading { text-align: center; color: #888; padding: 40px 0; font-style: italic; }
+
+.watching-divider {
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #8a7d5a;
+  border-top: 2px solid #cfc9ba;
+  border-bottom: 1px solid #cfc9ba;
+  padding: 8px 0;
+  margin: 20px 0 4px;
+  text-align: center;
+  background: #efe9d8;
+}

@@ -3,6 +3,7 @@ require("dotenv").config();
 const express = require("express");
 const multer = require("multer");
 const Anthropic = require("@anthropic-ai/sdk");
+const { spawn } = require("child_process");
 
 // === Set up Supabase ===
 const { createClient } = require("@supabase/supabase-js");
@@ -40,6 +41,7 @@ async function getEmbedding(text) {
 const app = express();
 app.use(express.json());
 app.use(express.static("."));
+app.use("/renders", express.static("renders"));
 
 // === Google setup (Calendar + Gmail) ===
 const { google } = require("googleapis");
@@ -87,7 +89,8 @@ loadGoogleToken();
 const SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/gmail.readonly",
-  "https://www.googleapis.com/auth/gmail.send"
+  "https://www.googleapis.com/auth/gmail.send",
+  "https://www.googleapis.com/auth/youtube.upload"
 ];
 
 app.get("/authorize", (req, res) => {
@@ -133,6 +136,11 @@ app.get("/cron/daily", async (req, res) => {
     await runDailyDigest();
   } catch (e) {
     console.log("Daily digest threw:", e.message);
+  }
+  try {
+    await runNewsUpdate();
+  } catch (e) {
+    console.log("News update threw:", e.message);
   }
 });
 
@@ -1254,6 +1262,82 @@ app.get("/letters", (req, res) => {
   res.sendFile(__dirname + "/letters.html");
 });
 
+async function runNewsUpdate() {
+  console.log("=== News update starting", new Date().toLocaleString());
+  const failures = [];
+  let candidates = [];
+
+  // 1. Fetch — deterministic, can't fabricate. Collect from both sources.
+  const fr = await fetchFederalRegister();
+  if (fr.error) failures.push(`Federal Register: ${fr.error}`);
+  else candidates.push(...fr.candidates.map(c => ({ ...c, source_name: "Federal Register" })));
+
+  const cg = await fetchCongress();
+  if (cg.error) failures.push(`Congress.gov: ${cg.error}`);
+  else if (cg.candidates) candidates.push(...cg.candidates.map(c => ({ ...c, source_name: "Congress.gov" })));
+
+  console.log(`  Fetched ${candidates.length} candidates, ${failures.length} source failures.`);
+
+  // 2. If everything failed, log and stop — do NOT show an empty page silently.
+  if (candidates.length === 0) {
+    const status = failures.length ? "source_failed" : "no_news";
+    await supabase.from("news_runs").insert({ status, detail: failures.join("; ") || "no candidates" });
+    console.log("  No candidates. Logged", status);
+    return;
+  }
+
+  // 3. Rank — hand candidates to Anna with the save tool. Her judgment, our structure.
+  let saved = 0, rejected = 0;
+try {
+    console.log("  Ranking", candidates.length, "candidates via API...");
+    const result = await rankCandidates(candidates);
+    saved = result.saved;
+    rejected = result.rejected;
+    console.log("  Ranking returned:", saved, "saved,", rejected, "rejected");
+  } catch (e) {
+    console.log("  RANKING FAILED:", e.message);
+    failures.push(`Ranking: ${e.message}`);
+  }
+
+  // 4. Log the run. This row is what the page reads for its banner.
+  await supabase.from("news_runs").insert({
+    status: failures.length ? "source_failed" : "ok",
+    detail: `saved ${saved}, rejected ${rejected}` + (failures.length ? `; failures: ${failures.join("; ")}` : "")
+  });
+  console.log(`  News update done: ${saved} saved, ${rejected} rejected, ${failures.length} failures.`);
+}
+
+async function rankCandidates(candidates) {
+  // Give Anna the candidates and the save tool. She ranks each; the tool's
+  // guards reject anything unsound. We count outcomes.
+  const candidateText = candidates.map((c, i) =>
+    `${i + 1}. [${c.source_name}] "${c.title}"\n   Stage: ${c.stage} | ${c.abstract || c.latest_action || ""}\n   URL: ${c.url}`
+  ).join("\n\n");
+
+  const messages = [{
+    role: "user",
+    content: `Here are today's news candidates for the page. For EACH one that clears the consequence bar (changes law, money, or who has power), call save_news_story with a NEUTRAL headline stating what it does, its stage, ring (1=Dennis's money: Pell/FAFSA/loans, 2=Minnesota/UMN, 3=education or major political/military generally), and consequence. SKIP routine administrative notices. Proposed bills: only save if Ring 1. Do not editorialize — state what the document does, not what it means.\n\n${candidateText}`
+  }];
+
+  let saved = 0, rejected = 0;
+  const response = await anthropic.messages.create({
+    model: "claude-sonnet-4-6",
+    max_tokens: 4000,
+    tools: newsTools.filter(t => t.name === "save_news_story"),
+    messages
+  });
+
+  // Execute each save_news_story call Anna made.
+  for (const block of response.content) {
+    if (block.type === "tool_use" && block.name === "save_news_story") {
+      const r = await saveNewsStory(block.input);
+      if (r.saved) saved++;
+      else { rejected++; console.log("  Ranker rejected:", r.error); }
+    }
+  }
+  return { saved, rejected };
+}
+
 // === Text-to-speech (ElevenLabs) ===
 const TTS_CHAR_LIMIT = 2000;
 
@@ -1398,6 +1482,19 @@ async function transcribeAudio(filePath, wordTimestamps) {
         instruction: "The audio produced almost no speech. It may be silence, ambient noise, or non-speech audio. Do NOT conclude anything about what happens in it — you only know there was little or no intelligible speech."
       };
     }
+const uniqueSegments = new Set((data.segments || []).map(s => s.text.trim().toLowerCase()));
+    const repetitionRatio = data.segments?.length ? uniqueSegments.size / data.segments.length : 1;
+
+    if (repetitionRatio < 0.25 && (data.segments || []).length > 4) {
+      console.log(`Whisper likely hallucinated: ${uniqueSegments.size} unique of ${data.segments.length} segments — "${[...uniqueSegments][0]}"`);
+      return {
+        error: "LIKELY HALLUCINATED TRANSCRIPT",
+        unique_segments: uniqueSegments.size,
+        total_segments: data.segments.length,
+        sample: [...uniqueSegments][0],
+        instruction: "Whisper repeated the same phrase throughout, which happens when audio contains no intelligible speech. This is NOT a real transcript. Do not use it or describe what the video contains — you only know there was no usable speech."
+      };
+    }
 
     const timeline = wordTimestamps
       ? (data.words || []).map(w => ({ start: +w.start.toFixed(2), end: +w.end.toFixed(2), text: w.word }))
@@ -1419,6 +1516,109 @@ async function transcribeAudio(filePath, wordTimestamps) {
     return { error: "Transcription request failed: " + err.message,
       instruction: "No transcript was produced." };
   }
+}
+
+// === Extract audio from video for transcription (ffmpeg) ===
+function runFfmpeg(args) {
+  return new Promise((resolve) => {
+    let stderr = "";
+    let proc;
+    try {
+      proc = spawn("ffmpeg", args);
+    } catch (e) {
+      return resolve({ ok: false, reason: "Could not start ffmpeg: " + e.message });
+    }
+    proc.on("error", (e) => {
+      resolve({
+        ok: false,
+        reason: e.code === "ENOENT"
+          ? "ffmpeg is not installed or not on PATH. This tool only works on Dennis's laptop, not on Render."
+          : "ffmpeg failed to start: " + e.message
+      });
+    });
+    proc.stderr.on("data", (d) => { stderr += d.toString(); });
+    proc.on("close", (code) => {
+      if (code === 0) resolve({ ok: true, stderr });
+      else resolve({ ok: false, reason: `ffmpeg exited with code ${code}`, stderr: stderr.slice(-600) });
+    });
+  });
+}
+
+async function extractAudio(videoPath, outputName) {
+  if (!fs.existsSync(videoPath)) {
+    console.log("Extract failed: no such file:", videoPath);
+    return {
+      error: "FILE NOT FOUND",
+      path: videoPath,
+      instruction: "No audio was extracted. Do not describe what this video contains."
+    };
+  }
+
+  const dir = "./audio";
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+
+  const base = (outputName || videoPath.split(/[\\/]/).pop().replace(/\.[^.]+$/, ""))
+    .replace(/[^a-z0-9._-]/gi, "_")
+    .replace(/\.mp3$/i, "");
+  const outPath = `${dir}/${base}.mp3`;
+
+  const inputMb = (fs.statSync(videoPath).size / 1024 / 1024).toFixed(1);
+  console.log(`Extracting audio from ${videoPath} (${inputMb} MB)...`);
+
+  // 16kHz mono 64kbps — Whisper downsamples to this internally anyway,
+  // so nothing useful is lost and the file gets ~20x smaller.
+  const result = await runFfmpeg([
+    "-y",
+    "-i", videoPath,
+    "-vn",
+    "-ac", "1",
+    "-ar", "16000",
+    "-b:a", "64k",
+    outPath
+  ]);
+
+  if (!result.ok) {
+    console.log("ffmpeg failed:", result.reason, result.stderr || "");
+    return {
+      error: "AUDIO EXTRACTION FAILED",
+      reason: result.reason,
+      detail: result.stderr,
+      instruction: "No audio file was produced. Do not claim one exists or describe the video's contents."
+    };
+  }
+
+  if (!fs.existsSync(outPath)) {
+    return {
+      error: "ffmpeg reported success but no output file exists.",
+      instruction: "Do not treat this as a successful extraction."
+    };
+  }
+
+  const outBytes = fs.statSync(outPath).size;
+  const outMb = outBytes / 1024 / 1024;
+
+  if (outBytes < 5000) {
+    console.log(`Extracted audio is only ${outBytes} bytes — likely a silent or audio-less video.`);
+    return {
+      error: "NEARLY EMPTY AUDIO",
+      bytes: outBytes,
+      path: outPath,
+      instruction: "The video appears to have no audio track, or only silence. Do NOT conclude anything about what happens in the video — you only know there is little or no audio."
+    };
+  }
+
+  console.log(`Extracted audio: ${outPath} (${outMb.toFixed(1)} MB from ${inputMb} MB)`);
+
+  return {
+    saved: true,
+    path: outPath,
+    input_size_mb: +inputMb,
+    output_size_mb: +outMb.toFixed(2),
+    over_whisper_limit: outMb > 24,
+    note: outMb > 24
+      ? `This is ${outMb.toFixed(1)} MB, over Whisper's 25 MB cap. It must be split before transcribing — do not attempt transcribe_audio on it yet.`
+      : "Ready to transcribe with transcribe_audio."
+  };
 }
 
 async function runDailyDigest() {
@@ -1535,6 +1735,115 @@ async function listDocuments() {
   };
 }
 
+// === Video pipeline: jobs and claims ===
+
+async function saveClaim(caseNumber, claim, source, sourceDate, verified, supportsAngle) {
+  const valid = ["supports", "complicates", "disputed", "context"];
+  const angle = valid.includes(supportsAngle) ? supportsAngle : "context";
+
+  const { data, error } = await supabase
+    .from("claims")
+    .insert({
+      case_number: caseNumber || null,
+      claim,
+      source: source || null,
+      source_date: sourceDate || null,
+      verified: !!verified,
+      supports_angle: angle
+    })
+    .select()
+    .single();
+
+  if (error) {
+    console.log("Claim save failed:", error.message);
+    return { error: error.message };
+  }
+  console.log(`Claim saved [${angle}${verified ? ", verified" : ""}]: ${claim.slice(0, 60)}`);
+  return { saved: true, id: data.id };
+}
+
+// === Video jobs: track a clip's state through the pipeline ===
+const JOB_STATUSES = ["downloaded", "extracted", "transcribed", "scripted", "voiced", "rendered", "awaiting_approval", "approved", "published", "rejected"];
+
+async function upsertJob(fields) {
+  const {
+    id, case_number, source_url, footage_type,
+    video_path, audio_path, transcript, status, notes
+  } = fields;
+
+  if (status && !JOB_STATUSES.includes(status)) {
+    return { error: `Invalid status "${status}". Must be one of: ${JOB_STATUSES.join(", ")}` };
+  }
+
+  const row = { updated_at: new Date().toISOString() };
+  if (case_number !== undefined) row.case_number = case_number;
+  if (source_url !== undefined) row.source_url = source_url;
+  if (footage_type !== undefined) row.footage_type = footage_type;
+  if (video_path !== undefined) row.video_path = video_path;
+  if (audio_path !== undefined) row.audio_path = audio_path;
+  if (transcript !== undefined) row.transcript = transcript;
+  if (status !== undefined) row.status = status;
+  if (notes !== undefined) row.notes = notes;
+
+  let result;
+  if (id) {
+    result = await supabase.from("video_jobs").update(row).eq("id", id).select().single();
+  } else {
+    result = await supabase.from("video_jobs").insert(row).select().single();
+  }
+
+  if (result.error) {
+    console.log("Job save failed:", result.error.message);
+    return { error: result.error.message };
+  }
+  console.log(`Job ${id ? "updated" : "created"} [${result.data.status}]: ${result.data.case_number || "no case"} (${result.data.id})`);
+  return { saved: true, id: result.data.id, status: result.data.status };
+}
+
+async function getJobs(statusFilter) {
+  let q = supabase.from("video_jobs").select("*").order("created_at", { ascending: false });
+  if (statusFilter) q = q.eq("status", statusFilter);
+  const { data, error } = await q;
+  if (error) return { error: error.message };
+
+  return {
+    count: (data || []).length,
+    jobs: (data || []).map(j => ({
+      id: j.id,
+      case_number: j.case_number,
+      status: j.status,
+      footage_type: j.footage_type,
+      video_path: j.video_path,
+      audio_path: j.audio_path,
+      has_transcript: !!j.transcript,
+      source_url: j.source_url,
+      notes: j.notes,
+      updated_at: j.updated_at
+    })),
+    note: "has_transcript is shown instead of the full transcript to keep this readable. Ask for a specific job's transcript if needed."
+  };
+}
+
+async function getClaims(caseNumber) {
+  let q = supabase.from("claims").select("*").order("created_at", { ascending: true });
+  if (caseNumber) q = q.eq("case_number", caseNumber);
+  const { data, error } = await q;
+  if (error) return { error: error.message };
+
+  const byAngle = { supports: [], complicates: [], disputed: [], context: [] };
+  for (const c of data || []) (byAngle[c.supports_angle] || byAngle.context).push(c);
+
+  return {
+    case_number: caseNumber || "all",
+    total: (data || []).length,
+    verified_count: (data || []).filter(c => c.verified).length,
+    by_angle: byAngle,
+    warning: byAngle.complicates.length === 0 && byAngle.supports.length > 0
+      ? "This case has supporting claims but nothing marked 'complicates'. A one-sided file is a warning sign — real cases have tension. Make sure countervailing facts are recorded before scripting."
+      : undefined
+  };
+}
+
 // Delete a document by name (all its chunks)
 async function deleteDocument(docName) {
   const { error } = await supabase
@@ -1545,6 +1854,223 @@ async function deleteDocument(docName) {
   if (error) return { error: error.message };
   return { deleted: true, doc_name: docName };
 }
+
+// === Congress.gov: fetch recent education-related bills ===
+async function fetchCongress(sinceDate) {
+  const key = process.env.CONGRESS_API_KEY;
+  if (!key) return { error: "CONGRESS_API_KEY not set in .env" };
+
+  const since = sinceDate || new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+  const base = "https://api.congress.gov/v3";
+
+  // Map a bill's latest action to your stage model.
+  function actionToStage(text) {
+    const t = (text || "").toLowerCase();
+    if (t.includes("became public law") || t.includes("signed by president")) return "effective";
+    if (t.includes("passed") && (t.includes("house") || t.includes("senate"))) return "passed_one_chamber";
+    if (t.includes("resolving differences") || t.includes("presented to president")) return "passed_one_chamber";
+    return "proposed"; // introduced, referred to committee, etc. — most bills die here
+  }
+
+  try {
+// 1. Recent bills, actually sorted by most-recently-updated.
+    const listParams = new URLSearchParams({
+      format: "json",
+      limit: "100",
+      sort: "updateDate desc",
+      api_key: key
+    });
+    const listUrl = `${base}/bill/119?${listParams}`;
+    const listRes = await fetch(listUrl, { signal: AbortSignal.timeout(20000) });
+
+    if (!listRes.ok) {
+      console.log("Congress list failed: status", listRes.status);
+      return { error: "CONGRESS FETCH FAILED", status: listRes.status,
+        instruction: "Do NOT report this as 'no new bills' — the check did not complete." };
+    }
+
+    const listData = await listRes.json();
+    const bills = listData.bills || [];
+    if (bills.length === 0) {
+      return { source: "Congress.gov", count: 0,
+        note: "No recent bills returned. Real result, not a failure." };
+    }
+
+    // 2. Keep only bills whose title suggests education/student-aid, to avoid
+    //    fetching detail on all 40. Cheap keyword pre-filter on the title.
+    const eduKeywords = /student|pell|fafsa|loan|tuition|college|universit|higher education|education|financial aid|borrower|repayment/i;
+    const likely = bills.filter(b => eduKeywords.test(b.title || "")).slice(0, 8);
+
+    // 3. For each likely bill, fetch detail to get policy area + latest action.
+    const candidates = [];
+    for (const b of likely) {
+      try {
+        const detUrl = `${base}/bill/${b.congress}/${b.type.toLowerCase()}/${b.number}?format=json&api_key=${key}`;
+        const detRes = await fetch(detUrl, { signal: AbortSignal.timeout(15000) });
+        if (!detRes.ok) continue;
+        const det = (await detRes.json()).bill;
+
+        const latestAction = det.latestAction?.text || "";
+        candidates.push({
+          title: det.title,
+          number: `${det.type} ${det.number}`,
+          policy_area: det.policyArea?.name || "unspecified",
+          latest_action: latestAction,
+          latest_action_date: det.latestAction?.actionDate || null,
+          stage: actionToStage(latestAction),
+          url: `https://www.congress.gov/bill/${det.congress}th-congress/${b.type.toLowerCase() === "hr" ? "house-bill" : "senate-bill"}/${det.number}`,
+          introduced_date: det.introducedDate || null
+        });
+      } catch (e) {
+        console.log("Congress detail fetch skipped:", b.number, e.message);
+      }
+    }
+
+    console.log(`Congress.gov: ${candidates.length} education-related bills since ${since}`);
+
+    return {
+      source: "Congress.gov",
+      count: candidates.length,
+      candidates,
+      note: candidates.length === 0
+        ? "No education-related bills found in recent activity. Real result."
+        : "Candidates. Most bills die in committee — a 'proposed' bill usually does NOT clear the consequence bar. Prioritize 'passed_one_chamber' and 'effective'. Each still needs ring + consequence before saving."
+    };
+  } catch (e) {
+    console.log("Congress threw:", e.message);
+    return { error: "CONGRESS REQUEST FAILED: " + e.message,
+      instruction: "Do NOT report this as 'no new bills'." };
+  }
+}
+
+// === Federal Register: fetch recent Dept of Education rules ===
+async function fetchFederalRegister(sinceDate) {
+  // Default: last 60 days if no date given
+  const since = sinceDate || new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+
+  const params = new URLSearchParams({
+    "conditions[agencies][]": "education-department",
+    "conditions[publication_date][gte]": since,
+    "per_page": "20",
+    "order": "newest",
+    "fields[]": ""  // replaced below
+  });
+  // URLSearchParams can't repeat fields[] cleanly, so build the field list manually
+  const fields = ["title","abstract","type","publication_date","effective_on","html_url","document_number","agencies"];
+  const fieldParams = fields.map(f => `fields[]=${f}`).join("&");
+
+  const url = `https://www.federalregister.gov/api/v1/documents.json?` +
+    `conditions[agencies][]=education-department` +
+    `&conditions[publication_date][gte]=${since}` +
+    `&per_page=20&order=newest&${fieldParams}`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Annalisya/1.0" },
+      signal: AbortSignal.timeout(20000)
+    });
+
+    if (!res.ok) {
+      console.log("Federal Register failed: status", res.status);
+      return { error: "FEDERAL REGISTER FETCH FAILED", status: res.status,
+        instruction: "The source did not respond. Do NOT report this as 'no new rules' — the check did not complete." };
+    }
+
+    const data = await res.json();
+
+    if (!data.results) {
+      return { error: "Federal Register returned no results array — response shape may have changed.",
+        raw_keys: Object.keys(data) };
+    }
+
+    // Map each document to a clean candidate. TYPE tells us the stage.
+    const candidates = data.results.map(doc => {
+      const type = (doc.type || "").toLowerCase();
+      let stage = "proposed";
+      if (type.includes("rule") && !type.includes("proposed")) {
+        // "Rule" = final rule. Effective if the effective date has passed.
+        stage = (doc.effective_on && doc.effective_on <= new Date().toISOString().slice(0,10))
+          ? "effective" : "finalized";
+      } else if (type.includes("proposed")) {
+        stage = "proposed";
+      } else {
+        stage = "notice"; // notices aren't rules — flag for the ranker to judge or skip
+      }
+
+      return {
+        title: doc.title,
+        abstract: doc.abstract || "(no abstract provided)",
+        type: doc.type,
+        stage,
+        publication_date: doc.publication_date,
+        effective_on: doc.effective_on || null,
+        url: doc.html_url,
+        document_number: doc.document_number
+      };
+    });
+
+    console.log(`Federal Register: ${candidates.length} Dept of Education documents since ${since}`);
+
+    return {
+      source: "Federal Register",
+      since,
+      count: candidates.length,
+      candidates,
+      note: candidates.length === 0
+        ? "No Department of Education documents published in this window. This is a real result, not a failure."
+        : "These are candidates. Each still needs ranking (ring, consequence) and a corroboration check before saving to the page."
+    };
+  } catch (e) {
+    console.log("Federal Register threw:", e.message);
+    return { error: "FEDERAL REGISTER REQUEST FAILED: " + e.message,
+      instruction: "Do NOT report this as 'no new rules'." };
+  }
+}
+
+const newsTools = [
+  {
+    name: "fetch_federal_register",
+    description: "Fetch recent Department of Education documents from the Federal Register (free JSON API, no key). Returns candidate stories with their stage already inferred from document type (proposed rule / final rule / notice). These are CANDIDATES — they still need ranking and, if not primary-sourced, corroboration before saving. Use when updating the news page's federal education coverage.",
+    input_schema: {
+      type: "object",
+      properties: {
+        since_date: { type: "string", description: "ISO date (YYYY-MM-DD). Only documents published on or after this. Defaults to 60 days ago." }
+      }
+    }
+  },
+  {
+    name: "save_news_story",
+    description: "Save one ranked story to the news page. You assign the ring, consequence, and a NEUTRAL headline stating what the document does — not a characterization. The tool enforces hard rules and will REJECT: missing stage/ring/consequence, a non-primary-source claim without 2+ corroborating outlets, or a contested story missing its counter-claim. Only save stories that clear the consequence bar (changes law, money, or who has power) — skip routine administrative notices.",
+    input_schema: {
+      type: "object",
+      properties: {
+        headline: { type: "string", description: "Neutral. State what the document/vote DOES, not what it means. 'Education Dept eliminates disparate-impact liability under Title VI' — not 'civil rights rollback'." },
+        summary: { type: "string", description: "A few sentences in your own words. Do not republish source text." },
+        stage: { type: "string", description: "proposed | passed_one_chamber | finalized | effective. Check the effective date — a future effective date is 'finalized', not 'effective'." },
+        ring: { type: "number", description: "1 = Dennis's money (Pell, FAFSA, loan rates, repayment). 2 = Minnesota/UMN. 3 = education generally + major political/military meeting the consequence bar." },
+        consequence: { type: "string", description: "What changes: law, money, or power. If you can't state one, it doesn't belong on the page." },
+        primary_source_url: { type: "string", description: "The actual document URL." },
+        primary_source_name: { type: "string", description: "Federal Register, Congress.gov, MN Office of Higher Education, or UMN Board of Regents for primary sources." },
+        corroboration: { type: "array", description: "Required for non-primary claims: [{outlet, url}], 2+ independent outlets.", items: { type: "object" } },
+        contested: { type: "boolean", description: "True if there's a claim vs. what the text says." },
+        claim: { type: "string", description: "What it's said to be (if contested)." },
+        counter_claim: { type: "string", description: "What the document text actually says (if contested)." },
+        topic: { type: "string", description: "'iran' for the standing topic, else omit." }
+      },
+      required: ["headline", "summary", "stage", "ring", "consequence"]
+    }
+  },
+    {
+    name: "fetch_congress",
+    description: "Fetch recent education/student-aid bills from Congress.gov (needs CONGRESS_API_KEY). Maps each bill's latest action to a stage. IMPORTANT: most bills die in committee — a 'proposed' bill rarely clears the consequence bar. Prioritize bills that passed a chamber or became law. Returns candidates for ranking.",
+    input_schema: {
+      type: "object",
+      properties: {
+        since_date: { type: "string", description: "ISO date. Defaults to 90 days ago." }
+      }
+    }
+  }
+];
 
 const calendarTools = [
   {
@@ -1842,8 +2368,201 @@ const productionTools = [
       },
       required: ["file_path"]
     }
+  },
+  {
+    name: "extract_audio",
+    description: "Extract the audio track from a video file into a small mp3 suitable for transcription. Use this BEFORE transcribe_audio on any video — raw bodycam files are far over Whisper's 25MB limit. Only works on Dennis's local machine, not on the deployed server.",
+    input_schema: {
+      type: "object",
+      properties: {
+        video_path: { type: "string", description: "Path to the video file, e.g. ./footage/log-2021-0003097-bwc1.mp4" },
+        output_name: { type: "string", description: "Optional base name for the mp3. Defaults to the video's filename." }
+      },
+      required: ["video_path"]
+    }
   }
 ];
+
+const pipelineTools = [
+  {
+    name: "save_claim",
+    description: "Record a single factual claim about a case in the claims table, with its source, date, whether Dennis has verified it, and whether it supports, complicates, or is disputed relative to the story angle. Use when researching a case so the evidence is saved rather than lost. Save complicating facts too — a defensible piece includes what cuts against it.",
+    input_schema: {
+      type: "object",
+      properties: {
+        case_number: { type: "string", description: "e.g. 2024-0003052" },
+        claim: { type: "string", description: "The factual claim, stated plainly." },
+        source: { type: "string", description: "Who established it — COPA, WTTW, Cook County SA, released footage, etc." },
+        source_date: { type: "string", description: "Date of the source if known." },
+        verified: { type: "boolean", description: "True only if Dennis personally confirmed it (e.g. heard it in the audio). Default false." },
+        supports_angle: { type: "string", description: "One of: supports, complicates, disputed, context." }
+      },
+      required: ["claim"]
+    }
+  },
+  {
+    name: "get_claims",
+    description: "Retrieve saved claims for a case, grouped by whether they support, complicate, or dispute the angle. Use before scripting to see the whole evidence file and check it isn't one-sided.",
+    input_schema: {
+      type: "object",
+      properties: {
+        case_number: { type: "string", description: "Optional. Omit to get all claims." }
+      }
+    }
+},
+  {
+    name: "update_job",
+    description: "Create or update a video job — the record that tracks one clip through the pipeline (downloaded → extracted → transcribed → scripted → voiced → rendered → awaiting_approval → approved → published). Pass an id to update an existing job, omit it to create one. Use this to record a clip's files, case, transcript, and current status so state lives in the database, not in memory.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Job id to update. Omit to create a new job." },
+        case_number: { type: "string" },
+        source_url: { type: "string", description: "The Vimeo or source URL the clip came from." },
+        footage_type: { type: "string", description: "BWC, 3rd Party, POD, etc." },
+        video_path: { type: "string", description: "Local path to the video file." },
+        audio_path: { type: "string", description: "Local path to the extracted audio." },
+        transcript: { description: "The transcript object from transcribe_audio." },
+        status: { type: "string", description: "downloaded, extracted, transcribed, scripted, voiced, rendered, awaiting_approval, approved, published, or rejected." },
+        notes: { type: "string" }
+      }
+    }
+  },
+  {
+    name: "get_jobs",
+    description: "List video jobs and their current pipeline status. Optionally filter by status. Use to see what clips exist and where each one is in the pipeline — a job stuck at an early status means a step didn't complete.",
+    input_schema: {
+      type: "object",
+      properties: {
+        status: { type: "string", description: "Optional status to filter by." }
+      }
+    }
+  }
+];
+
+// === Approval gate ===
+app.get("/api/review-queue", async (req, res) => {
+  if (req.query.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { data, error } = await supabase
+    .from("video_jobs")
+    .select("*")
+    .eq("status", "awaiting_approval")
+    .order("updated_at", { ascending: true });
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ jobs: data || [] });
+});
+
+// === Save a ranked news story (with structural guards) ===
+const VALID_STAGES = ["proposed", "passed_one_chamber", "finalized", "effective"];
+const PRIMARY_SOURCES = ["Federal Register", "Congress.gov", "MN Office of Higher Education", "UMN Board of Regents"];
+
+async function saveNewsStory(input) {
+  const {
+    headline, summary, stage, ring, consequence,
+    primary_source_url, primary_source_name,
+    corroboration, contested, claim, counter_claim, topic
+  } = input;
+
+  // --- Structural guards: reject before saving, don't silently fix ---
+  if (!headline || !summary) return { error: "REJECTED: headline and summary are required." };
+  if (!VALID_STAGES.includes(stage)) return { error: `REJECTED: stage must be one of ${VALID_STAGES.join(", ")}. Got "${stage}".` };
+  if (![1, 2, 3].includes(ring)) return { error: "REJECTED: ring must be 1, 2, or 3." };
+  if (!consequence) return { error: "REJECTED: consequence is required — state what changes (law, money, or power)." };
+// Watchlist rule: proposed stories only earn page space if they're Ring 1
+  // (Dennis's money). Everything else must have actually moved.
+  if (stage === "proposed" && ring !== 1) {
+    return { error: "REJECTED: proposed bills only belong on the page if they're Ring 1 (directly affect Dennis's aid/loans). This one is Ring " + ring + " and hasn't moved — skip it until it passes a chamber." };
+  }
+
+  const isPrimary = primary_source_name && PRIMARY_SOURCES.includes(primary_source_name);
+  const corrob = Array.isArray(corroboration) ? corroboration : [];
+
+  // HARD RULE: non-primary claims need corroboration across independent outlets
+  if (!isPrimary && corrob.length < 2) {
+    return { error: "REJECTED: this is not from a primary source, so it needs at least 2 independent corroborating outlets. Add corroboration or don't save it." };
+  }
+
+  // HARD RULE: a contested story must carry BOTH sides
+  if (contested && (!claim || !counter_claim)) {
+    return { error: "REJECTED: a contested story must include both the claim and the counter_claim (what the text actually says)." };
+  }
+
+  // --- Score: stage is the biggest factor, then ring, then a consequence nudge ---
+const stageScore = { proposed: 10, passed_one_chamber: 200, finalized: 350, effective: 400 }[stage];
+  const ringScore = { 1: 300, 2: 250, 3: 150 }[ring];
+  const score = stageScore + ringScore;
+
+  const row = {
+    headline, summary, stage, ring, consequence,
+    primary_source_url: primary_source_url || null,
+    primary_source_name: primary_source_name || null,
+    corroboration: corrob,
+    contested: !!contested,
+    claim: claim || null,
+    counter_claim: counter_claim || null,
+    topic: topic || null,
+    score,
+    last_updated: new Date().toISOString()
+  };
+
+  // Upsert on primary_source_url: same document advancing a stage updates in place
+  let result;
+  if (primary_source_url) {
+    const { data: existing } = await supabase
+      .from("news_stories").select("id").eq("primary_source_url", primary_source_url).maybeSingle();
+    if (existing) {
+      result = await supabase.from("news_stories").update(row).eq("id", existing.id).select().single();
+      console.log(`News story UPDATED (stage now ${stage}): ${headline.slice(0, 60)}`);
+    } else {
+      result = await supabase.from("news_stories").insert(row).select().single();
+      console.log(`News story SAVED [ring ${ring}, ${stage}]: ${headline.slice(0, 60)}`);
+    }
+  } else {
+    result = await supabase.from("news_stories").insert(row).select().single();
+    console.log(`News story SAVED [ring ${ring}, ${stage}, no primary url]: ${headline.slice(0, 60)}`);
+  }
+
+  if (result.error) return { error: result.error.message };
+  return { saved: true, id: result.data.id, score };
+}
+
+app.post("/api/review/:id/decide", async (req, res) => {
+  if (req.body.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { decision, reason } = req.body;
+  if (decision !== "approve" && decision !== "reject") {
+    return res.status(400).json({ error: "decision must be approve or reject" });
+  }
+
+  const newStatus = decision === "approve" ? "approved" : "rejected";
+
+  const { data, error } = await supabase
+    .from("video_jobs")
+    .update({
+      status: newStatus,
+      notes: decision === "reject" ? `REJECTED: ${reason || "no reason given"}` : "Approved for publishing",
+      updated_at: new Date().toISOString()
+    })
+    .eq("id", req.params.id)
+    .eq("status", "awaiting_approval")   // only decide on jobs actually awaiting
+    .select();
+
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data || data.length === 0) {
+    return res.status(409).json({ error: "Job wasn't awaiting approval — may have been decided already." });
+  }
+
+  console.log(`Job ${req.params.id} ${newStatus}.`);
+  res.json({ success: true, status: newStatus });
+});
+
+app.get("/review", (req, res) => {
+  res.sendFile(__dirname + "/review.html");
+});
 
 // === Set up the Claude client ===
 const anthropic = new Anthropic({
@@ -1912,7 +2631,9 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...journalTools,
           ...researchTools,
           ...sourcingTools,
-          ...productionTools
+          ...productionTools,
+          ...pipelineTools,
+          ...newsTools
         ]
       });
 
@@ -1995,6 +2716,22 @@ if (block.name === "list_events") {
                 result = await generateVoiceover(block.input.text, block.input.filename);  
               } else if (block.name === "transcribe_audio") {
                 result = await transcribeAudio(block.input.file_path, block.input.word_timestamps);
+              } else if (block.name === "extract_audio") {
+                result = await extractAudio(block.input.video_path, block.input.output_name);
+              } else if (block.name === "save_claim") {
+                result = await saveClaim(block.input.case_number, block.input.claim, block.input.source, block.input.source_date, block.input.verified, block.input.supports_angle);
+              } else if (block.name === "get_claims") {
+                result = await getClaims(block.input.case_number); 
+              } else if (block.name === "update_job") {
+                result = await upsertJob(block.input);
+              } else if (block.name === "get_jobs") {
+                result = await getJobs(block.input.status);
+              } else if (block.name === "fetch_federal_register") {
+                result = await fetchFederalRegister(block.input.since_date);
+              } else if (block.name === "save_news_story") {
+                result = await saveNewsStory(block.input);
+              } else if (block.name === "fetch_congress") {
+                result = await fetchCongress(block.input.since_date);
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {
@@ -2155,6 +2892,32 @@ app.get("/memories", async (req, res) => {
     console.error("Memories endpoint error:", error);
     res.status(500).json({ error: error.message });
   }
+});
+
+// === News page ===
+app.get("/api/news", async (req, res) => {
+  if (req.query.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { data, error } = await supabase
+    .from("news_stories")
+    .select("*")
+    .eq("status", "live")
+    .order("score", { ascending: false });
+
+  if (error) return res.status(500).json({ error: error.message });
+
+  const { data: runs } = await supabase
+    .from("news_runs")
+    .select("*")
+    .order("ran_at", { ascending: false })
+    .limit(1);
+
+  res.json({ stories: data || [], lastRun: runs && runs[0] ? runs[0] : null });
+});
+
+app.get("/news", (req, res) => {
+  res.sendFile(__dirname + "/news.html");
 });
 
 // === Document upload for RAG ===
