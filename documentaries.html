@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Case Files</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #f4f1ea; color: #1a1a1a; font-family: Georgia, "Times New Roman", serif; line-height: 1.5; }
+    #wrap { max-width: 760px; margin: 0 auto; padding: 24px 20px 60px; }
+
+    header { text-align: center; margin-bottom: 28px; }
+    .rule-top { border-top: 3px solid #1a1a1a; }
+    .rule-bottom { border-top: 1px solid #1a1a1a; border-bottom: 3px solid #1a1a1a; height: 3px; margin-top: 6px; }
+    h1 { font-size: 46px; font-weight: 900; letter-spacing: -1px; padding: 8px 0 4px; }
+    .sub { display: flex; justify-content: space-between; font-size: 11px;
+           text-transform: uppercase; letter-spacing: 1px; padding: 6px 4px; color: #444; }
+    .sub a { color: #444; text-decoration: none; }
+
+    .file { border-bottom: 1px solid #cfc9ba; padding: 22px 0; }
+    .kicker { font-family: Arial, sans-serif; font-size: 10px; font-weight: 700;
+              letter-spacing: 1px; color: #8a1c1c; margin-bottom: 6px; }
+    .title { font-size: 25px; font-weight: 700; line-height: 1.2; margin-bottom: 6px; }
+    .title a { color: #1a1a1a; text-decoration: none; }
+    .title a:hover { text-decoration: underline; }
+    .blurb { font-size: 15px; font-style: italic; color: #3a3a3a; margin-bottom: 8px; }
+    .meta { font-family: Arial, sans-serif; font-size: 11px; color: #6b6b6b; margin-bottom: 10px; }
+    .counts { font-family: Arial, sans-serif; font-size: 11px; color: #7a5b00; margin-bottom: 10px; }
+    .open { display: inline-block; font-family: Arial, sans-serif; font-size: 12px; font-weight: 700;
+            background: #1a1a1a; color: #f4f1ea; padding: 8px 16px; border-radius: 2px; text-decoration: none; }
+    .empty { text-align: center; color: #888; padding: 50px 0; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <header>
+      <div class="rule-top"></div>
+      <h1>Case Files</h1>
+      <div class="sub">
+        <span id="count"></span>
+        <span>Closed cases, told plainly, from public record.</span>
+        <a href="/">Home</a>
+      </div>
+      <div class="rule-bottom"></div>
+    </header>
+    <div id="list"><div class="empty">Loading…</div></div>
+  </div>
+
+  <script>
+    const pw = window.prompt("Password:") || "";
+    const list = document.getElementById("list");
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, c =>
+        ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function load() {
+      try {
+        const res = await fetch("/api/documentaries?password=" + encodeURIComponent(pw));
+        const data = await res.json();
+        if (!data.files || data.files.length === 0) {
+          list.innerHTML = "<div class='empty'>No case files yet.</div>";
+          return;
+        }
+        document.getElementById("count").textContent =
+          data.files.length + (data.files.length === 1 ? " file" : " files");
+
+        list.innerHTML = "";
+        data.files.forEach(f => {
+        const href = f.pdf_url || "#";
+          const el = document.createElement("article");
+          el.className = "file";
+          el.innerHTML = `
+            <div class="kicker">CASE FILE</div>
+            <div class="title"><a href="${href}" target="_blank">${esc(f.case_title)}</a></div>
+            ${f.subtitle ? `<div class="blurb">${esc(f.subtitle)}</div>` : ""}
+            ${f.meta_line ? `<div class="meta">${esc(f.meta_line)}</div>` : ""}
+            <div class="counts">${f.fact_count} sourced facts · ${f.unknown_count} open questions</div>
+            <a class="open" href="${href}" target="_blank">Open PDF</a>
+          `;
+          list.appendChild(el);
+        });
+      } catch (e) {
+        list.innerHTML = "<div class='empty'>Couldn't load: " + e.message + "</div>";
+      }
+    }
+    load();
+  </script>
+</body>
+</html>

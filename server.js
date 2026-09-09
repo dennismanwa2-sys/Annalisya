@@ -4,6 +4,15 @@ const express = require("express");
 const multer = require("multer");
 const Anthropic = require("@anthropic-ai/sdk");
 const { spawn } = require("child_process");
+const { buildCaseFilePdf } = require("./casefile");
+
+const {
+  SPOTIFY_SCOPES, loadSpotifyToken, getSpotifyAccessToken,
+  getNowPlaying, playSong, pausePlayback, skipTrack,
+  likeSong, addToPlaylist, createPlaylist, setSpotifyToken
+} = require("./spotify");
+
+loadSpotifyToken();
 
 // === Set up Supabase ===
 const { createClient } = require("@supabase/supabase-js");
@@ -12,28 +21,58 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_KEY
 );
 
-// === Helper: turn text into an embedding vector via Voyage ===
+// === Helper: turn text into an embedding vector, with retry + OpenAI fallback ===
+// All embeddings (memory, journal, docs, recall, dedup) flow through here, so
+// resilience added here protects everything at once.
+// CRITICAL: both providers return 1024 dims to match the Supabase vector
+// columns — Voyage voyage-3.5 is 1024 natively; OpenAI is forced to 1024.
 async function getEmbedding(text) {
+  // --- Primary: Voyage, up to 3 attempts on transient failure (like the 500s) ---
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch("https://api.voyageai.com/v1/embeddings", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + process.env.VOYAGE_API_KEY
+        },
+        body: JSON.stringify({ model: "voyage-3.5", input: text })
+      });
+      const data = await res.json();
+      if (data.data && data.data[0] && data.data[0].embedding) {
+        return data.data[0].embedding;
+      }
+      console.log(`Voyage attempt ${attempt} returned no embedding:`, JSON.stringify(data).slice(0, 150));
+    } catch (err) {
+      console.log(`Voyage attempt ${attempt} threw:`, err.message);
+    }
+    if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000)); // wait 1s, then 2s
+  }
+
+  // --- Fallback: OpenAI, forced to 1024 dims so vectors stay comparable ---
+  console.log("Voyage failed 3x — falling back to OpenAI embeddings.");
   try {
-    const res = await fetch("https://api.voyageai.com/v1/embeddings", {
+    const res = await fetch("https://api.openai.com/v1/embeddings", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + process.env.VOYAGE_API_KEY
+        "Authorization": "Bearer " + process.env.OPENAI_API_KEY
       },
       body: JSON.stringify({
-        model: "voyage-3.5",
-        input: text
+        model: "text-embedding-3-small",
+        input: text,
+        dimensions: 1024   // MUST match Voyage's 1024 or the DB rejects it
       })
     });
     const data = await res.json();
-    if (!data.data || !data.data[0]) {
-      console.log("Voyage returned no embedding:", JSON.stringify(data));
-      return null;
+    if (data.data && data.data[0] && data.data[0].embedding) {
+      console.log("OpenAI fallback embedding succeeded (1024 dims).");
+      return data.data[0].embedding;
     }
-    return data.data[0].embedding;
+    console.log("OpenAI fallback returned no embedding:", JSON.stringify(data).slice(0, 150));
+    return null;
   } catch (err) {
-    console.log("Voyage call failed:", err.message);
+    console.log("OpenAI fallback threw:", err.message);
     return null;
   }
 }
@@ -42,6 +81,30 @@ const app = express();
 app.use(express.json());
 app.use(express.static("."));
 app.use("/renders", express.static("renders"));
+
+app.get("/api/documentaries", async (req, res) => {
+  if (req.query.password !== process.env.APP_PASSWORD) {
+    return res.status(401).json({ error: "Wrong password" });
+  }
+  const { data, error } = await supabase
+    .from("case_files")
+    .select("*")
+    .eq("status", "live")
+    .order("last_updated", { ascending: false });
+
+  if (error) return res.status(500).json({ error: error.message });
+
+  const signed = await Promise.all((data || []).map(async f => ({
+    ...f,
+    pdf_url: await signCaseFile(f.pdf_path)
+  })));
+
+  res.json({ files: signed });
+});
+
+app.get("/documentaries", (req, res) => {
+  res.sendFile(__dirname + "/documentaries.html");
+});
 
 // === Google setup (Calendar + Gmail) ===
 const { google } = require("googleapis");
@@ -144,286 +207,6 @@ app.get("/cron/daily", async (req, res) => {
   }
 });
 
-// === Spotify OAuth setup ===
-const SPOTIFY_SCOPES = [
-  "user-read-currently-playing",
-  "user-read-playback-state",
-  "user-modify-playback-state",
-  "user-top-read",
-  "user-library-modify",
-  "user-library-read",
-  "playlist-read-private",
-  "playlist-modify-public",
-  "playlist-modify-private"
-].join(" ");
-
-// Load saved Spotify token from Supabase on startup
-let spotifyToken = null;
-async function loadSpotifyToken() {
-  try {
-    const { data } = await supabase
-      .from("spotify_tokens")
-      .select("token")
-      .eq("id", 1)
-      .single();
-    if (data && data.token) {
-      spotifyToken = data.token;
-      console.log("Loaded Spotify token from Supabase.");
-    } else {
-      console.log("No saved Spotify token found.");
-    }
-  } catch (err) {
-    console.log("Could not load Spotify token:", err.message);
-  }
-}
-loadSpotifyToken();
-
-// Get a valid Spotify access token, refreshing if expired
-async function getSpotifyAccessToken() {
-  if (!spotifyToken) return null;
-
-  // Check if the token is still valid (expires_in is seconds from obtained_at)
-  const ageMs = Date.now() - (spotifyToken.obtained_at || 0);
-  const expiresMs = (spotifyToken.expires_in || 3600) * 1000;
-
-  // If it's still fresh (with 60s buffer), use it
-  if (ageMs < expiresMs - 60000) {
-    return spotifyToken.access_token;
-  }
-
-  // Otherwise refresh it
-  try {
-    const res = await fetch("https://accounts.spotify.com/api/token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Authorization": "Basic " + Buffer.from(
-          process.env.SPOTIFY_CLIENT_ID + ":" + process.env.SPOTIFY_CLIENT_SECRET
-        ).toString("base64")
-      },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: spotifyToken.refresh_token
-      })
-    });
-    const refreshed = await res.json();
-    if (refreshed.access_token) {
-      // Keep the old refresh_token if a new one isn't provided
-      spotifyToken.access_token = refreshed.access_token;
-      spotifyToken.expires_in = refreshed.expires_in;
-      spotifyToken.obtained_at = Date.now();
-      if (refreshed.refresh_token) spotifyToken.refresh_token = refreshed.refresh_token;
-
-      await supabase
-        .from("spotify_tokens")
-        .upsert({ id: 1, token: spotifyToken, updated_at: new Date().toISOString() });
-      console.log("Spotify token refreshed.");
-      return spotifyToken.access_token;
-    }
-    console.log("Spotify refresh failed:", refreshed);
-    return null;
-  } catch (err) {
-    console.log("Spotify refresh error:", err.message);
-    return null;
-  }
-}
-
-// Get what's currently playing on the user's Spotify
-async function getNowPlaying() {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  const res = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-
-  if (res.status === 204) return { playing: false, message: "Nothing is currently playing." };
-
-  const data = await res.json();
-  if (!data.item) return { playing: false, message: "Nothing is currently playing." };
-
-return {
-    playing: data.is_playing,
-    song: data.item.name,
-    artist: data.item.artists.map(a => a.name).join(", "),
-    album: data.item.album.name,
-    albumArt: data.item.album.images && data.item.album.images.length
-      ? data.item.album.images[0].url
-      : null
-  };
-}
-
-// Search for a track and play it
-async function playSong(query) {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  // Search for the track
-  const searchRes = await fetch(
-    "https://api.spotify.com/v1/search?q=" + encodeURIComponent(query) + "&type=track&limit=1",
-    { headers: { "Authorization": "Bearer " + accessToken } }
-  );
-  const searchData = await searchRes.json();
-
-  if (!searchData.tracks || !searchData.tracks.items.length) {
-    return { error: "Couldn't find that song on Spotify." };
-  }
-
-  const track = searchData.tracks.items[0];
-
-  // Start playback of that track
-  const playRes = await fetch("https://api.spotify.com/v1/me/player/play", {
-    method: "PUT",
-    headers: {
-      "Authorization": "Bearer " + accessToken,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ uris: [track.uri] })
-  });
-
-  if (playRes.status === 404) {
-    return { error: "No active Spotify device found. Open Spotify on a device first, then try again." };
-  }
-  if (playRes.status === 403) {
-    return { error: "Playback control requires Spotify Premium and an active device." };
-  }
-  if (playRes.status !== 204 && playRes.status !== 200) {
-    const errData = await playRes.json().catch(() => ({}));
-    return { error: "Could not start playback.", details: errData };
-  }
-
-  return {
-    playing: true,
-    song: track.name,
-    artist: track.artists.map(a => a.name).join(", ")
-  };
-}
-
-// Pause playback
-async function pausePlayback() {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  const res = await fetch("https://api.spotify.com/v1/me/player/pause", {
-    method: "PUT",
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-  if (res.status === 404) return { error: "No active device found." };
-  return { paused: true };
-}
-
-// Skip to next track
-async function skipTrack() {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  const res = await fetch("https://api.spotify.com/v1/me/player/next", {
-    method: "POST",
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-  if (res.status === 404) return { error: "No active device found." };
-  return { skipped: true };
-}
-
-// Save the currently-playing song to Liked Songs
-async function likeSong() {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  // Find what's playing to get its id
-  const npRes = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-  if (npRes.status === 204) return { error: "Nothing is currently playing to like." };
-  const npData = await npRes.json();
-  if (!npData.item) return { error: "Nothing is currently playing to like." };
-
-  const trackId = npData.item.id;
-  await fetch("https://api.spotify.com/v1/me/tracks?ids=" + trackId, {
-    method: "PUT",
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-
-  return { liked: true, song: npData.item.name, artist: npData.item.artists.map(a => a.name).join(", ") };
-}
-
-// Find a playlist by name, return its id
-async function findPlaylist(name) {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return null;
-
-  const res = await fetch("https://api.spotify.com/v1/me/playlists?limit=50", {
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-  const data = await res.json();
-  if (!data.items) return null;
-
-  const match = data.items.find(p => p.name.toLowerCase() === name.toLowerCase())
-    || data.items.find(p => p.name.toLowerCase().includes(name.toLowerCase()));
-  return match || null;
-}
-
-// Add a song to a playlist (searches for the song, finds the playlist by name)
-async function addToPlaylist(songQuery, playlistName) {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  // Search for the track
-  const searchRes = await fetch(
-    "https://api.spotify.com/v1/search?q=" + encodeURIComponent(songQuery) + "&type=track&limit=1",
-    { headers: { "Authorization": "Bearer " + accessToken } }
-  );
-  const searchData = await searchRes.json();
-  if (!searchData.tracks || !searchData.tracks.items.length) {
-    return { error: "Couldn't find that song." };
-  }
-  const track = searchData.tracks.items[0];
-
-  // Find the playlist
-  const playlist = await findPlaylist(playlistName);
-  if (!playlist) return { error: "Couldn't find a playlist named '" + playlistName + "'." };
-
-  // Add the track
-  await fetch("https://api.spotify.com/v1/playlists/" + playlist.id + "/tracks", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + accessToken,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ uris: [track.uri] })
-  });
-
-  return {
-    added: true,
-    song: track.name,
-    artist: track.artists.map(a => a.name).join(", "),
-    playlist: playlist.name
-  };
-}
-
-// Create a new playlist
-async function createPlaylist(name) {
-  const accessToken = await getSpotifyAccessToken();
-  if (!accessToken) return { error: "Spotify not connected" };
-
-  // Need the user's id first
-  const meRes = await fetch("https://api.spotify.com/v1/me", {
-    headers: { "Authorization": "Bearer " + accessToken }
-  });
-  const me = await meRes.json();
-
-  const res = await fetch("https://api.spotify.com/v1/users/" + me.id + "/playlists", {
-    method: "POST",
-    headers: {
-      "Authorization": "Bearer " + accessToken,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ name: name, public: false })
-  });
-  const playlist = await res.json();
-  return { created: true, playlist: playlist.name };
-}
-
 // Step 1: start the Spotify authorize flow
 app.get("/spotify/authorize", (req, res) => {
   const params = new URLSearchParams({
@@ -463,7 +246,7 @@ app.get("/spotify/callback", async (req, res) => {
 
     // Save when it expires so we can refresh later
     tokens.obtained_at = Date.now();
-    spotifyToken = tokens;
+    setSpotifyToken(tokens);
 
     const { error } = await supabase
       .from("spotify_tokens")
@@ -764,6 +547,274 @@ async function fetchUrl(url) {
   } catch (err) {
     if (err.name === "TimeoutError") return failed("The page took too long to respond.");
     return failed(err.message);
+  }
+}
+
+// === Discovery: read closed cases off a DA press-release page ===
+// Bronx DA first. HTML scrape, no API — loud failure, never a silent empty.
+async function fetchDaCases(pageUrl) {
+  const url = pageUrl || "https://www.bronxda.nyc.gov/html/newsroom/press-releases.shtml";
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": "Annalisya/1.0" },
+      signal: AbortSignal.timeout(20000)
+    });
+
+    if (!res.ok) {
+      console.log("DA page fetch failed: status", res.status);
+      return { error: "DA PAGE FETCH FAILED", status: res.status, url,
+        instruction: "The page did not load. Do NOT invent case headlines — report that the source was unreachable." };
+    }
+
+    const html = await res.text();
+
+    // Strip tags to plain text, collapse whitespace.
+    const text = html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (text.length < 500) {
+      console.log("DA page returned little text:", text.length, "chars");
+      return { error: "DA PAGE TOO THIN", chars: text.length, url,
+        instruction: "The page loaded but had almost no text — likely JavaScript-rendered or changed. Do NOT invent cases. Report the source needs a different fetch method." };
+    }
+
+    console.log(`DA page fetched: ${text.length} chars of text from ${url}`);
+
+    return {
+      source: "Bronx DA press releases",
+      url,
+      text: text.slice(0, 12000),  // enough for the headline list; full releases fetched separately
+      note: "This is the raw press-release list. Identify CLOSED cases (sentenced/convicted/pleaded guilty) involving a SHOOTING where someone was injured or killed. Skip indictments and charges-filed (those are NOT closed). For a chosen case, use its individual release URL with fetch_url to get the full story before writing anything."
+    };
+  } catch (e) {
+    console.log("DA page threw:", e.message);
+    return { error: "DA PAGE REQUEST FAILED: " + e.message, url,
+      instruction: "Do NOT invent cases — report the source was unreachable." };
+  }
+}
+
+// === Research a case into sourced facts, organized by section ===
+// Returns a research BRIEF. Anna then runs fetch_url + web_search guided by it.
+// Depth rule: one search PER PHASE, not one search total.
+async function researchCase(caseName, knownUrl) {
+  return {
+    task: "research_case",
+    subject: caseName,
+    known_source: knownUrl || null,
+    instruction: `Research "${caseName}" into SOURCED FACTS. This is a LONG-FORM case file — a shallow pass produces a thin document. Do the full sweep.
+
+STEP 1 — SPINE
+If a DA/court release URL is known, fetch_url it first. That's the authoritative account of charges, plea/verdict, and sentence.
+
+STEP 2 — SEARCH EACH PHASE SEPARATELY
+Run a DISTINCT search for each of these. Do not collapse them into one query. Expect 8-12 searches total:
+  a) The ORIGINAL INCIDENT — search the date, location, and "shooting"/"shot" WITHOUT the defendant's name (his name may not have been public then).
+  b) The ARREST — defendant name + "arrested" / "charged".
+  c) The INDICTMENT — what he was originally charged with, vs. what he pleaded to.
+  d) The PLEA or TRIAL — "pleaded guilty" / "convicted" / "trial".
+  e) The SENTENCING — the outcome coverage.
+  f) THE VICTIM — only what is publicly reported. Community reaction, victim impact statements, any public fundraiser or interview she gave herself.
+  g) COURT RECORDS — try the county court system, the state DOC inmate lookup, any public docket.
+  h) LOCAL NEWS — search the neighborhood/borough outlet by name, which often covers cases national outlets skip.
+
+Then fetch_url the 3-6 strongest sources you find. Snippets are not sources — read the pages.
+
+STEP 3 — ASSEMBLE
+Facts under these sections:
+  EVENTS LEADING UP / WHAT HAPPENED / AFTERMATH / CHARGES & OUTCOME / WHERE THINGS STAND
+
+RULES:
+- Every fact gets a source: (Source: [outlet], [date]). No source = leave it out.
+- Do NOT write "not publicly reported" or UNKNOWN for anything you have not actually searched for. Search first, then report the gap. A gap you didn't look for is a research failure, not a finding.
+- The victim is a living person. Public record only. Never reconstruct or imagine her current life.
+- Attribute contested accounts to whoever states them ("according to the DA") — do not assert as settled.
+- No characterizations or dramatization. Plain and factual.
+- NEVER use the word "COPA" or reference Chicago police agencies — COPA is a Chicago oversight body from an unrelated project and has no place in these case files.
+
+STEP 4 — REPORT DEPTH
+End with: how many searches you ran, how many sources you actually fetched and read, and which of the eight phases above returned nothing. If the record is genuinely thin, say so explicitly — that is a finding, not a failure.`
+  };
+}
+
+// === Upload a rendered case-file PDF to Supabase Storage ===
+// Local disk is ephemeral on Render — Storage is what survives a deploy.
+async function uploadCaseFilePdf(localPath, caseTitle) {
+  const safe = (caseTitle || "case-file")
+    .replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
+  const storagePath = `${safe}-${Date.now()}.pdf`;
+
+  const buffer = fs.readFileSync(localPath);
+
+  const { error } = await supabase.storage
+    .from("casefiles")
+    .upload(storagePath, buffer, { contentType: "application/pdf", upsert: false });
+
+  if (error) {
+    console.log("Case file upload failed:", error.message);
+    return { error: error.message };
+  }
+
+  const kb = Math.round(buffer.length / 1024);
+  console.log(`Case file uploaded to Storage: ${storagePath} (${kb} KB)`);
+  return { storagePath };
+}
+
+async function signCaseFile(storagePath) {
+  if (!storagePath) return null;
+  const { data, error } = await supabase.storage
+    .from("casefiles").createSignedUrl(storagePath, 3600);
+  if (error) { console.log("Sign failed:", storagePath, error.message); return null; }
+  return data.signedUrl;
+}
+
+async function writeCaseFile(input) {
+  if (!input.case_title) return { error: "REJECTED: case_title is required." };
+  if (!Array.isArray(input.sections) || input.sections.length === 0) {
+    return { error: "REJECTED: sections are required — a case file needs its researched sections." };
+  }
+
+  // Every fact must carry a source. An unsourced fact doesn't go in a document
+  // about a real person.
+  for (const s of input.sections) {
+    for (const f of s.facts || []) {
+      if (!f.source) {
+        return { error: `REJECTED: a fact in "${s.heading}" has no source. Every fact needs one, or leave it out.` };
+      }
+    }
+  }
+
+  if (!input.source_note) {
+    return { error: "REJECTED: source_note is required — state whose account this file rests on and what's missing." };
+  }
+
+try {
+    const result = await buildCaseFilePdf(input);
+
+    // Upload to Storage so the file survives deploys
+    const up = await uploadCaseFilePdf(result.path, input.case_title);
+    if (up.error) {
+      return { error: "PDF rendered but upload failed: " + up.error,
+        local_path: result.path,
+        instruction: "The file exists locally but is NOT on the documentaries page. Do not claim it was published." };
+    }
+
+    // Count what's in it, so the page can show substance at a glance.
+    let facts = 0, unknowns = 0;
+    for (const s of input.sections) {
+      facts += (s.facts || []).length;
+      unknowns += (s.unknowns || []).length;
+    }
+
+    const row = {
+      case_title: input.case_title,
+      subtitle: input.subtitle || null,
+      meta_line: input.meta_line || null,
+      pdf_path: up.storagePath,
+      source_note: input.source_note,
+      fact_count: facts,
+      unknown_count: unknowns,
+      last_updated: new Date().toISOString()
+    };
+
+    const { data: existing } = await supabase
+      .from("case_files").select("id").eq("case_title", input.case_title).maybeSingle();
+
+    if (existing) {
+      await supabase.from("case_files").update(row).eq("id", existing.id);
+      console.log(`Case file UPDATED on documentaries page: ${input.case_title}`);
+    } else {
+      await supabase.from("case_files").insert(row);
+      console.log(`Case file ADDED to documentaries page: ${input.case_title}`);
+    }
+
+    return { ...result, facts, unknowns,
+      note: "PDF written and listed on the documentaries page. Read it before treating it as final." };
+  } catch (e) {
+    console.log("Case file PDF failed:", e.message);
+    return { error: "PDF GENERATION FAILED: " + e.message };
+  }
+}
+
+// === News search (GNews) ===
+// Free tier: 100 requests/day, resets 00:00 UTC, max 10 articles/request,
+// truncated descriptions (not full bodies). Date-range works syntactically
+// but free tier's historical reach is shallow — swap the adapter for a
+// deeper provider (NewsAPI, GDELT) when dossiers need older articles.
+
+// --- Thin provider adapter: swap this body to change providers ---
+async function gnewsAdapter({ query, from, to, max }) {
+  const key = process.env.GNEWS_API_KEY;
+  if (!key) return { error: "GNEWS_API_KEY not set in .env" };
+
+  const params = new URLSearchParams({
+    q: query,
+    lang: "en",
+    max: String(max),
+    apikey: key
+  });
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+
+  const res = await fetch(`https://gnews.io/api/v4/search?${params}`, {
+    signal: AbortSignal.timeout(15000)
+  });
+
+  if (!res.ok) {
+    let detail = "";
+    try { detail = JSON.stringify(await res.json()); } catch { detail = await res.text(); }
+    return { error: `GNews HTTP ${res.status}: ${detail.slice(0, 200)}` };
+  }
+
+  const data = await res.json();
+  // Normalize to the shape searchNews promises.
+  return {
+    articles: (data.articles || []).map(a => ({
+      title: a.title || "",
+      source: a.source?.name || "unknown",
+      url: a.url || "",
+      publishedAt: a.publishedAt || null,
+      snippet: a.description || ""
+    }))
+  };
+}
+
+// --- Public function: provider-agnostic, never throws ---
+async function searchNews({ query, from, to, max } = {}) {
+  max = Math.min(max || 10, 10); // free tier caps at 10/request
+
+  if (!query || !query.trim()) {
+    console.log("searchNews: empty query");
+    return [];
+  }
+
+  try {
+    const result = await gnewsAdapter({ query: query.trim(), from, to, max });
+
+    if (result.error) {
+      console.log("searchNews failed:", result.error);
+      return []; // resilience: empty array, never throw up the stack
+    }
+
+    // Sort newest-first by publishedAt (nulls last)
+    const sorted = result.articles.sort((a, b) => {
+      if (!a.publishedAt) return 1;
+      if (!b.publishedAt) return -1;
+      return new Date(b.publishedAt) - new Date(a.publishedAt);
+    });
+
+    console.log(`searchNews "${query}": ${sorted.length} results` +
+      (from ? ` since ${from}` : ""));
+    return sorted;
+  } catch (e) {
+    console.log("searchNews threw (caught):", e.message);
+    return []; // any unexpected error → empty, never propagate
   }
 }
 
@@ -2069,6 +2120,28 @@ const newsTools = [
         since_date: { type: "string", description: "ISO date. Defaults to 90 days ago." }
       }
     }
+  },
+  {
+    name: "find_closed_cases",
+    description: "Fetch a District Attorney's press-release page (defaults to Bronx DA) and return the raw list of releases. Use to DISCOVER closed cases for a documentary. From the list, identify CLOSED cases only — sentenced, convicted, or pleaded guilty — involving a shooting where someone was injured or killed. Indictments and charges-filed are NOT closed; skip them. This finds candidates; the full story comes from fetching each case's own release URL.",
+    input_schema: {
+      type: "object",
+      properties: {
+        page_url: { type: "string", description: "Optional DA press page URL. Defaults to Bronx DA." }
+      }
+    }
+  },
+  {
+    name: "research_case",
+    description: "Begin structured research on a specific case for a documentary case file. Returns a research brief that guides fetching the DA release and news coverage into SOURCED FACTS organized by section (events leading up, what happened, aftermath, charges & outcome, where things stand). Every fact must carry a source; gaps are flagged as UNKNOWN, never guessed. Use before writing any case file.",
+    input_schema: {
+      type: "object",
+      properties: {
+        case_name: { type: "string", description: "The case, as specifically as possible — names, location, what happened." },
+        known_url: { type: "string", description: "Optional: a known authoritative URL (e.g. the DA press release) to fetch first as the spine." }
+      },
+      required: ["case_name"]
+    }
   }
 ];
 
@@ -2317,6 +2390,20 @@ const researchTools = [
       },
       required: ["url"]
     }
+  },
+  {
+    name: "search_news",
+    description: "Search news articles by keyword/name/case, optionally bounded by publish date. Use to research a subject broadly (build a picture of a person or case) or to find only articles newer than a given date (detect updates on a known subject). Returns title, source, url, publishedAt, and a snippet, newest first. Returns an empty list on any failure — an empty result means 'nothing found or source unavailable', NOT 'nothing happened'.",
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Name, case, or keywords. Use quotes for exact phrases, e.g. '\"John Smith\" shooting'." },
+        from: { type: "string", description: "Optional ISO date (YYYY-MM-DD). Only articles published on or after this." },
+        to: { type: "string", description: "Optional ISO date. Only articles published on or before this." },
+        max: { type: "number", description: "Max results, default 10 (also the free-tier cap)." }
+      },
+      required: ["query"]
+    }
   }
 ];
 
@@ -2436,6 +2523,35 @@ const pipelineTools = [
       properties: {
         status: { type: "string", description: "Optional status to filter by." }
       }
+    }
+  }
+];
+
+const documentaryTools = [
+  {
+    name: "write_case_file",
+    description: "Render researched case facts into a Fern-style PDF case file. Call ONLY after research_case has produced sourced facts. Every fact must carry a source or the tool rejects it. Unknowns render as visually distinct lines — include them, they make the file honest. Plain and factual: no dramatization, no characterizations, living victims kept to public record only.",
+    input_schema: {
+      type: "object",
+      properties: {
+        case_title: { type: "string", description: "e.g. 'People v. Ferraud Francis'" },
+        subtitle: { type: "string", description: "One plain line describing the case." },
+        meta_line: { type: "string", description: "e.g. 'Bronx County, New York • Incident Feb. 4, 2023 • Sentenced Feb. 17, 2026'" },
+        sections: {
+          type: "array",
+          description: "Case sections in order: Events Leading Up, What Happened, Aftermath, Charges & Outcome, Where Things Stand.",
+          items: {
+            type: "object",
+            properties: {
+              heading: { type: "string" },
+              facts: { type: "array", description: "Each: { text, source }. Source REQUIRED on every fact.", items: { type: "object" } },
+              unknowns: { type: "array", description: "Each: { label, text }. What the record does NOT contain, after actually searching.", items: { type: "object" } }
+            }
+          }
+        },
+        source_note: { type: "string", description: "Whose account the file rests on, what was blocked, and what gaps remain open." }
+      },
+      required: ["case_title", "sections", "source_note"]
     }
   }
 ];
@@ -2610,7 +2726,7 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
     }
 
     const nowInfo = "Current date and time: " + new Date().toString();
-    const fullSystem = system + "\n\n" + nowInfo + "\n\n" + memoryText;
+    const volatileContext = nowInfo + "\n\n" + memoryText;
 
     let workingMessages = [...messages];
 
@@ -2619,7 +2735,17 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
       const response = await anthropic.messages.create({
         model: "claude-sonnet-4-6",
         max_tokens: 4000,
-        system: fullSystem,
+        system: [
+          {
+            type: "text",
+            text: system,
+            cache_control: { type: "ephemeral" }
+          },
+          {
+            type: "text",
+            text: volatileContext
+          }
+        ],
         messages: workingMessages,
         tools: [
           { type: "web_search_20250305", name: "web_search" },
@@ -2633,7 +2759,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...sourcingTools,
           ...productionTools,
           ...pipelineTools,
-          ...newsTools
+          ...newsTools,
+          { ...documentaryTools[0], cache_control: { type: "ephemeral" } }
         ]
       });
 
@@ -2732,6 +2859,14 @@ if (block.name === "list_events") {
                 result = await saveNewsStory(block.input);
               } else if (block.name === "fetch_congress") {
                 result = await fetchCongress(block.input.since_date);
+               } else if (block.name === "search_news") {
+                result = await searchNews(block.input); 
+              } else if (block.name === "find_closed_cases") {
+                result = await fetchDaCases(block.input.page_url);
+              } else if (block.name === "research_case") {
+                result = await researchCase(block.input.case_name, block.input.known_url);
+              } else if (block.name === "write_case_file") {
+                result = await writeCaseFile(block.input);
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {
@@ -2824,18 +2959,37 @@ if (extractedText && extractedText.toUpperCase() !== "NONE") {
             continue;
           }
 
-          const { error: insertError } = await supabase
-            .from("memories")
-            .insert({ content: fact, embedding: embedding });
-          if (insertError) {
-            console.log("Supabase insert error:", insertError);
-          } else {
-            console.log("Saved fact (with embedding):", fact);
+          // --- Semantic dedup: skip near-identical memories ---
+          // Reuse this fact's own embedding to check what's already stored.
+          // High threshold (0.90) because we want near-DUPLICATES, not merely
+          // related facts — "likes coffee" and "likes tea" must NOT collide.
+          let isDupe = false;
+          const { data: similar, error: dupeError } = await supabase.rpc(
+            "match_memories",
+            { query_embedding: embedding, match_count: 1, match_threshold: 0.90 }
+          );
+          if (dupeError) {
+            console.log("Dedup check error (saving anyway):", dupeError);
+          } else if (similar && similar.length > 0) {
+            isDupe = true;
+            console.log(`Skipped near-duplicate: "${fact}" ≈ "${similar[0].content}"`);
+          }
+
+          if (!isDupe) {
+            const { error: insertError } = await supabase
+              .from("memories")
+              .insert({ content: fact, embedding: embedding });
+            if (insertError) {
+              console.log("Supabase insert error:", insertError);
+            } else {
+              console.log("Saved fact (with embedding):", fact);
+            }
           }
         }
       }
     }
-    
+    console.log("Usage:", JSON.stringify(finalResponse.usage));
+
     res.json(finalResponse);
   } catch (error) {
     console.error("Server error:", error);
