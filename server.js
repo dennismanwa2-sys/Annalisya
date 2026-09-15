@@ -5,6 +5,7 @@ const multer = require("multer");
 const Anthropic = require("@anthropic-ai/sdk");
 const { spawn } = require("child_process");
 const { buildCaseFilePdf } = require("./casefile");
+const { saveNote, listNotes, getNote, deleteNote } = require("./notes");
 
 const {
   SPOTIFY_SCOPES, loadSpotifyToken, getSpotifyAccessToken,
@@ -153,7 +154,8 @@ const SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.send",
-  "https://www.googleapis.com/auth/youtube.upload"
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/drive.file"
 ];
 
 app.get("/authorize", (req, res) => {
@@ -416,6 +418,66 @@ async function sendEmail(to, subject, body) {
   });
 
   return { sent: true, to: to, subject: subject, id: result.data.id };
+}
+
+// === Create an editable Google Doc in Dennis's Drive ===
+async function createGoogleDoc(title, content) {
+  if (!title || !title.trim()) return { error: "A doc needs a title." };
+  if (!content || !content.trim()) return { error: "A doc needs content." };
+
+  try {
+    const docs = google.docs({ version: "v1", auth: oauth2Client });
+
+    // Step 1: create the empty doc (this sets the title and gives us an ID)
+    const created = await docs.documents.create({
+      requestBody: { title: title.trim() }
+    });
+    const docId = created.data.documentId;
+
+    // Step 2: insert the content at the start of the doc
+    await docs.documents.batchUpdate({
+      documentId: docId,
+      requestBody: {
+        requests: [
+          {
+            insertText: {
+              location: { index: 1 },   // index 1 = very start of the body
+              text: content
+            }
+          }
+        ]
+      }
+    });
+
+    const url = `https://docs.google.com/document/d/${docId}/edit`;
+    console.log(`Google Doc created: "${title}" — ${url}`);
+    return { created: true, title: title.trim(), url, doc_id: docId };
+  } catch (e) {
+    const detail = e.errors ? JSON.stringify(e.errors) : e.message;
+    console.log("Google Doc creation failed:", detail);
+    return { error: "Could not create the Google Doc: " + detail,
+      instruction: "The doc was not created. Do not give Dennis a link or claim it exists." };
+  }
+}
+
+// === Delete a Google Doc Anna created (drive.file scope: only her own files) ===
+async function deleteGoogleDoc(docIdOrUrl) {
+  if (!docIdOrUrl) return { error: "Which doc? Give me its ID or link." };
+
+  const match = docIdOrUrl.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
+  const docId = match ? match[1] : docIdOrUrl.trim();
+
+  try {
+    const drive = google.drive({ version: "v3", auth: oauth2Client });
+    await drive.files.delete({ fileId: docId });
+    console.log(`Google Doc deleted: ${docId}`);
+    return { deleted: true, doc_id: docId };
+  } catch (e) {
+    const detail = e.errors ? JSON.stringify(e.errors) : e.message;
+    console.log("Google Doc delete failed:", detail);
+    return { error: "Could not delete it: " + detail,
+      instruction: "The doc may not exist, or Anna didn't create it (she can only delete her own). Do not claim it was deleted." };
+  }
 }
 
 // === Weather helper (OpenWeatherMap) ===
@@ -1786,6 +1848,46 @@ async function listDocuments() {
   };
 }
 
+// Read document chunks IN ORDER (not by relevance) so a whole chapter can be
+// summarized completely. Reports the total so Anna knows when she's seen it all.
+async function readDocumentInOrder(docName, startChunk, count) {
+  const start = startChunk || 0;
+  const batch = Math.min(count || 12, 15);  // cap so one call can't dump everything
+  const end = start + batch - 1;
+
+  const { data, error } = await supabase
+    .from("documents")
+    .select("chunk_index, content")
+    .eq("doc_name", docName)
+    .gte("chunk_index", start)
+    .lte("chunk_index", end)
+    .order("chunk_index", { ascending: true });
+
+  if (error) return { error: error.message };
+  if (!data || data.length === 0) {
+    return { found: false, message: `No chunks found for "${docName}" at ${start}+. Check the name with list_documents.` };
+  }
+
+  const { count: total } = await supabase
+    .from("documents")
+    .select("*", { count: "exact", head: true })
+    .eq("doc_name", docName);
+
+  const lastRead = data[data.length - 1].chunk_index;
+  const moreRemain = lastRead + 1 < total;
+
+  return {
+    document: docName,
+    total_chunks: total,
+    chunks_read: `${start} to ${lastRead}`,
+    text: data.map(d => d.content).join("\n\n"),
+    more_remain: moreRemain,
+    note: moreRemain
+      ? `You have read chunks ${start}–${lastRead} of ${total} total. You have NOT seen the rest. If you are summarizing a whole chapter, either continue by calling this again with start_chunk ${lastRead + 1}, OR stop here if you've reached the next chapter's heading in the text. Do NOT summarize the whole chapter as if complete until you've either read to its end or hit the next chapter.`
+      : `This is the end of the document (${total} chunks total). You have now seen everything from chunk ${start} onward.`
+  };
+}
+
 // === Video pipeline: jobs and claims ===
 
 async function saveClaim(caseNumber, claim, source, sourceDate, verified, supportsAngle) {
@@ -2197,7 +2299,31 @@ const calendarTools = [
   }
 ];
 
-
+const googleDocsTools = [
+  {
+    name: "create_google_doc",
+    description: "Create a new editable Google Doc in Dennis's Google Drive with a title and text content. Use when he asks to save something AS a Google Doc, make a doc, or put text into his Drive — e.g. 'make a Google Doc called X with this summary'. Returns a link he can open and edit. This is different from save_note (which keeps text inside Anna) — use this only when he specifically wants a real Google Doc.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The title for the Google Doc." },
+        content: { type: "string", description: "The full text to put in the doc." }
+      },
+      required: ["title", "content"]
+    }
+  },
+  {
+    name: "delete_google_doc",
+    description: "Delete a Google Doc from Dennis's Drive by its ID or link. Anna can only delete docs SHE created (not Dennis's other files). Confirm which doc before deleting — deletion is permanent. Ask Dennis for the doc's link or ID if you don't have it.",
+    input_schema: {
+      type: "object",
+      properties: {
+        doc_id_or_url: { type: "string", description: "The Google Doc's ID or full URL." }
+      },
+      required: ["doc_id_or_url"]
+    }
+  }
+];
 
 const gmailTools = [
   {
@@ -2340,6 +2466,19 @@ const documentTools = [
         docName: { type: "string", description: "The exact name of the document to delete (from list_documents)." }
       },
       required: ["docName"]
+    }
+  },
+  {
+    name: "read_document_in_order",
+    description: "Read a document's chunks IN ORDER (by position, not relevance) — use this instead of search_documents when Dennis wants a full chapter or section summarized, because search only returns scattered relevant pieces and misses parts. Returns the total chunk count and whether more remain, so you can read a whole chapter completely before summarizing. Start at chunk 0 for the beginning; continue with the next start_chunk until you reach the chapter's end or the next chapter's heading. NEVER summarize a chapter as complete until you've actually read to its end.",
+    input_schema: {
+      type: "object",
+      properties: {
+        doc_name: { type: "string", description: "Exact document name (from list_documents)." },
+        start_chunk: { type: "number", description: "Which chunk to start at (0 = beginning). Default 0." },
+        count: { type: "number", description: "How many chunks to read this call. Default 12, max 15." }
+      },
+      required: ["doc_name"]
     }
   }
 ];
@@ -2556,6 +2695,48 @@ const documentaryTools = [
   }
 ];
 
+const notesTools = [
+  {
+    name: "save_note",
+    description: "Save text as a named note so Dennis can retrieve it later — class summaries, explanations, study material, anything he asks you to save. Give it a clear title. Re-saving with the same title updates it. Use when Dennis says to save, keep, or remember something as a note.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "A clear name for the note, e.g. 'Behemoth summary'." },
+        content: { type: "string", description: "The full text to save." }
+      },
+      required: ["title", "content"]
+    }
+  },
+  {
+    name: "list_notes",
+    description: "List all of Dennis's saved notes by title. Use when he asks what notes he has saved.",
+    input_schema: { type: "object", properties: {} }
+  },
+  {
+    name: "get_note",
+    description: "Retrieve a saved note in full by its title. Use when Dennis asks to see, pull up, or read back a note he saved earlier.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The title of the note to retrieve." }
+      },
+      required: ["title"]
+    }
+  },
+  {
+    name: "delete_note",
+    description: "Delete a saved note by title. Confirm the exact title with Dennis before deleting. Use when he's done with a note and wants it gone.",
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "The title of the note to delete." }
+      },
+      required: ["title"]
+    }
+  }
+];
+
 // === Approval gate ===
 app.get("/api/review-queue", async (req, res) => {
   if (req.query.password !== process.env.APP_PASSWORD) {
@@ -2760,6 +2941,8 @@ const { data: memoryRows, error: matchError } = await supabase.rpc(
           ...productionTools,
           ...pipelineTools,
           ...newsTools,
+          ...notesTools,
+          ...googleDocsTools,
           { ...documentaryTools[0], cache_control: { type: "ephemeral" } }
         ]
       });
@@ -2867,6 +3050,20 @@ if (block.name === "list_events") {
                 result = await researchCase(block.input.case_name, block.input.known_url);
               } else if (block.name === "write_case_file") {
                 result = await writeCaseFile(block.input);
+              } else if (block.name === "save_note") {
+                result = await saveNote(block.input.title, block.input.content);
+              } else if (block.name === "list_notes") {
+                result = await listNotes();
+              } else if (block.name === "get_note") {
+                result = await getNote(block.input.title);
+              } else if (block.name === "delete_note") {
+                result = await deleteNote(block.input.title);  
+              } else if (block.name === "read_document_in_order") {
+                result = await readDocumentInOrder(block.input.doc_name, block.input.start_chunk, block.input.count);
+              } else if (block.name === "create_google_doc") {
+                result = await createGoogleDoc(block.input.title, block.input.content);  
+              } else if (block.name === "delete_google_doc") {
+                result = await deleteGoogleDoc(block.input.doc_id_or_url);
               } else {
                 result = { error: "Unknown tool" };
               }            } catch (toolErr) {
