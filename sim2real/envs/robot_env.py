@@ -22,14 +22,12 @@ class RobotEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, body: Body, world, control_dt=0.02, episode_seconds=20.0,
-                 reward_fn=None, max_sensor_delay=2, max_action_delay=1):
+                 max_sensor_delay=2, max_action_delay=1):
         self.body = body
         self.model = world.build(body)
         self.data = mujoco.MjData(self.model)
         self.frame_skip = round(control_dt / self.model.opt.timestep)
         self.max_steps = round(episode_seconds / control_dt)
-        # reward_fn(obs, action, info) -> float. None = no reward (0) yet.
-        self.reward_fn = reward_fn
 
         self.actuator_ids = [self.model.actuator(name).id for name in body.actuators]
         self.sensors = SensorModel(body.channels, max_sensor_delay)
@@ -62,10 +60,9 @@ class RobotEnv(gym.Env):
             mujoco.mj_step(self.model, self.data)
         self.steps += 1
 
-        obs, info = self._observe(), self._info()
-        reward = float(self.reward_fn(obs, action, info)) if self.reward_fn else 0.0
+        # No reward here: tasks (see tasks/) wrap this env and add their own.
         truncated = self.steps >= self.max_steps
-        return obs, reward, False, truncated, info
+        return self._observe(), 0.0, False, truncated, self._info()
 
     def _observe(self):
         sensed = self.sensors(self.body.read_sensors(self.model, self.data))
