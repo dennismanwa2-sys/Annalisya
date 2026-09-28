@@ -12,6 +12,8 @@ worlds/flat.py            curriculum stage 1: flat floor (+ physics timestep, fr
 envs/realism.py           sensor noise/bias/delay/rounding, actuator delay/deadband
 envs/robot_env.py         Gymnasium environment = body + world + realism
 tasks/go_to.py            task wrapper: roll to a random target (reward + goal inputs)
+brain/sac.py              our own SAC (rewards computed fresh at sample time)
+brain/world_model.py      ensemble world model; curiosity = members' disagreement
 scripts/check_ball.py     Phase 1 physics checks (no window)
 scripts/check_env.py      Phase 2 environment checks (no window)
 scripts/plot_sensors.py   perfect vs. noisy sensor plot -> outputs/sensors.png
@@ -19,6 +21,9 @@ scripts/teleop_ball.py    drive the ball with the keyboard, through the environm
 scripts/train_go_to.py    Phase 3: train the go-to-target brain with SAC
 scripts/evaluate_go_to.py success rate vs. a random brain + path plot
 scripts/watch_go_to.py    watch the trained brain in the viewer
+scripts/train_curious.py  Phase 4: curiosity-only training (--reward disagreement/error/none)
+scripts/evaluate_curious.py compare exploration of all curious runs vs. random
+scripts/watch_curious.py  watch the curious brain with a live "surprise" meter
 ```
 
 ## Phase 1 — setup (Windows)
@@ -62,3 +67,15 @@ python -m scripts.watch_go_to
 
 Phase 3 is done when the trained brain reaches most targets (reference run:
 100% vs. ~2% for a random brain).
+
+## Phase 4 — curiosity
+
+```powershell
+python -m scripts.train_curious                  # ~40-60 min
+python -m scripts.train_curious --reward none    # control experiment (optional)
+python -m scripts.evaluate_curious
+python -m scripts.watch_curious
+```
+
+Phase 4 is done when the curious brain explores clearly more body states than
+the random and no-curiosity brains (reference: 4,351 vs. 3,326 and 1,701).
