@@ -6,9 +6,15 @@ onto a cheap real robot. The first body is a pendulum-driven rolling ball.
 ## Layout
 
 ```
-bodies/pendulum_ball.py   the ball: physical parameters -> MuJoCo model
-scripts/check_ball.py     headless sanity checks (no window)
-scripts/teleop_ball.py    drive the ball with the keyboard
+bodies/base.py            what every robot body must provide
+bodies/pendulum_ball.py   the ball: physical parameters, sensors, actuators
+worlds/flat.py            curriculum stage 1: flat floor (+ physics timestep, friction)
+envs/realism.py           sensor noise/bias/delay/rounding, actuator delay/deadband
+envs/robot_env.py         Gymnasium environment = body + world + realism
+scripts/check_ball.py     Phase 1 physics checks (no window)
+scripts/check_env.py      Phase 2 environment checks (no window)
+scripts/plot_sensors.py   perfect vs. noisy sensor plot -> outputs/sensors.png
+scripts/teleop_ball.py    drive the ball with the keyboard, through the environment
 ```
 
 ## Phase 1 — setup (Windows)
@@ -28,3 +34,15 @@ Backspace = reset.
 
 Phase 1 is done when the ball rolls, turns both ways, and you can see the
 pendulum swing when you stop suddenly.
+
+## Phase 2 — the environment
+
+```powershell
+pip install -r requirements.txt   # adds gymnasium + matplotlib
+python -m scripts.check_env
+python -m scripts.plot_sensors
+python -m scripts.teleop_ball
+```
+
+Phase 2 is done when check_env passes, the sensor plot makes sense, and
+teleop shows the 12 numbers the brain receives.

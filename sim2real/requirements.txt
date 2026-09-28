@@ -1,2 +1,4 @@
 mujoco>=3.3
 numpy
+gymnasium>=1.0
+matplotlib

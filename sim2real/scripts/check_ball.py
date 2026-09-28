@@ -10,7 +10,8 @@ import time
 import mujoco
 import numpy as np
 
-from bodies.pendulum_ball import ACTUATORS, SHELL_BODY, build_model
+from bodies.pendulum_ball import ACTUATORS, SHELL_BODY, PendulumBall
+from worlds.flat import FlatWorld
 
 
 def heading_deg(model, data):
@@ -34,7 +35,7 @@ def run(model, data, seconds, drive, steer):
 
 
 def main():
-    model = build_model()
+    model = FlatWorld().build(PendulumBall())
     data = mujoco.MjData(model)
     shell = model.body(SHELL_BODY).id
     bob = model.body("pendulum").id

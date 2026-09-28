@@ -1,0 +1,46 @@
+"""What every robot body must provide.
+
+The environment and the brain only ever talk to a body through this interface,
+so a new body (legged robot, drone) is a new subclass and nothing else changes.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One number a real sensor produces, and how imperfect the real sensor is."""
+    name: str
+    scale: float             # typical size of the value; used to normalize to about -1..1
+    noise: float = 0.0       # std of random jitter on every reading
+    bias: float = 0.0        # std of a constant offset, drawn once per episode
+    resolution: float = 0.0  # readings are rounded to this step (0 = smooth)
+
+
+class Body(ABC):
+    # Actuator names in the model, in the order of the action vector.
+    actuators: tuple
+    # Commands smaller than this (in -1..1 units) don't move the real actuator.
+    deadband: tuple
+    # The sensor numbers the real robot can measure, in the order read_sensors returns.
+    channels: tuple
+
+    @abstractmethod
+    def xml(self) -> dict:
+        """MuJoCo XML snippets: {"worldbody": ..., "actuator": ..., "sensor": ...}."""
+
+    @abstractmethod
+    def read_sensors(self, model: mujoco.MjModel, data: mujoco.MjData) -> np.ndarray:
+        """Perfect (noise-free) values for every channel, in physical units."""
+
+    @abstractmethod
+    def privileged(self, model: mujoco.MjModel, data: mujoco.MjData) -> dict:
+        """Simulation-only ground truth. Never given to the policy."""
+
+    def on_reset(self, model: mujoco.MjModel, data: mujoco.MjData,
+                 rng: np.random.Generator) -> None:
+        """Set a (possibly random) starting state. Default: the model's initial pose."""

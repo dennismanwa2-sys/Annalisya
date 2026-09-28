@@ -1,4 +1,4 @@
-"""Drive the pendulum ball with the keyboard in the MuJoCo viewer.
+"""Drive the pendulum ball with the keyboard, through the same environment a brain uses.
 
 Run from the sim2real folder:
     python -m scripts.teleop_ball
@@ -7,7 +7,9 @@ Keys (click the viewer window first so it has focus):
     Up / Down      drive command +/- 0.1   (forward / backward)
     Left / Right   steer command -/+ 0.2   (left / right)
     Enter          stop: drive and steer back to 0
-    Backspace      reset the ball to the start
+    Backspace      new episode (random direction, new sensor quirks)
+
+The left panel shows exactly the 12 numbers the brain will receive.
 """
 
 import math
@@ -17,7 +19,7 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 
-from bodies.pendulum_ball import ACTUATORS, SHELL_BODY, build_model
+from envs.robot_env import make_ball_env
 
 # GLFW key codes (what the viewer passes to key_callback)
 KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT = 265, 264, 263, 262
@@ -25,7 +27,6 @@ KEY_ENTER, KEY_BACKSPACE = 257, 259
 
 DRIVE_STEP = 0.1
 STEER_STEP = 0.2
-FPS = 60
 
 command = {"drive": 0.0, "steer": 0.0, "reset": False}
 
@@ -50,60 +51,49 @@ def on_key(key):
 
 
 def main():
-    model = build_model()
-    data = mujoco.MjData(model)
-    shell = model.body(SHELL_BODY).id
-    drive_id = model.actuator(ACTUATORS[0]).id
-    steer_id = model.actuator(ACTUATORS[1]).id
-    # If drawing is slow, never simulate more than this much per frame
-    # (otherwise the program falls further and further behind).
-    max_steps_per_frame = round(0.1 / model.opt.timestep)
+    env = make_ball_env()
+    obs, info = env.reset(seed=0)
+    control_dt = env.frame_skip * env.model.opt.timestep
 
-    with mujoco.viewer.launch_passive(model, data, key_callback=on_key) as viewer:
+    with mujoco.viewer.launch_passive(env.model, env.data, key_callback=on_key) as viewer:
         # Camera follows the ball.
         with viewer.lock():
             viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-            viewer.cam.trackbodyid = shell
+            viewer.cam.trackbodyid = env.model.body("shell").id
             viewer.cam.distance = 1.2
             viewer.cam.elevation = -25
 
-        wall_start, sim_start = time.time(), data.time
+        next_step = time.time()
         while viewer.is_running():
-            frame_start = time.time()
-
             if command["reset"]:
-                mujoco.mj_resetData(model, data)
+                obs, info = env.reset()
                 command.update(drive=0.0, steer=0.0, reset=False)
-                wall_start, sim_start = time.time(), data.time
 
-            data.ctrl[drive_id] = command["drive"]
-            data.ctrl[steer_id] = command["steer"]
+            # Run control steps (20 ms of robot time each) until we've caught up
+            # with the real clock, then draw once. (Episodes normally end after
+            # 20 s; here we just keep driving.)
+            for _ in range(5):  # if drawing is very slow, don't try to catch up forever
+                if next_step > time.time():
+                    break
+                obs, _, _, _, info = env.step([command["drive"], command["steer"]])
+                next_step += control_dt
+            else:
+                next_step = time.time()
 
-            # Step physics until simulated time catches up with the real clock.
-            steps = 0
-            while (data.time - sim_start < time.time() - wall_start
-                   and steps < max_steps_per_frame):
-                mujoco.mj_step(model, data)
-                steps += 1
-            if steps == max_steps_per_frame:  # too slow to keep up: let it slide
-                wall_start, sim_start = time.time(), data.time
-
-            axle = data.xmat[shell].reshape(3, 3)[:, 1]
-            forward = np.cross(axle, [0, 0, 1])
-            heading = math.degrees(math.atan2(forward[1], forward[0]))
-            speed = np.linalg.norm(data.sensor("true_velocity").data[:2])
-            x, y, _ = data.sensor("true_position").data
-            gyro = data.sensor("imu_gyro").data
-            viewer.set_texts((
-                None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                "drive\nsteer\nspeed\nheading\nposition\nIMU gyro",
-                f"{command['drive']:+.1f}\n{command['steer']:+.1f}\n"
-                f"{speed:.2f} m/s\n{heading:+.0f} deg\n({x:+.2f}, {y:+.2f}) m\n"
-                f"{gyro[0]:+.1f} {gyro[1]:+.1f} {gyro[2]:+.1f} rad/s",
-            ))
+            truth = info["privileged"]
+            speed = np.linalg.norm(truth["velocity"][:2])
+            x, y, _ = truth["position"]
+            viewer.set_texts([
+                (None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                 "WHAT THE BRAIN SEES\n" + "\n".join(env.obs_names),
+                 "\n" + "\n".join(f"{v:+.2f}" for v in obs)),
+                (None, mujoco.mjtGridPos.mjGRID_TOPRIGHT,
+                 "SIM-ONLY TRUTH\nspeed\nheading\nposition",
+                 f"\n{speed:.2f} m/s\n{math.degrees(truth['heading']):+.0f} deg\n"
+                 f"({x:+.2f}, {y:+.2f}) m"),
+            ])
             viewer.sync()
-
-            time.sleep(max(0.0, 1 / FPS - (time.time() - frame_start)))
+            time.sleep(max(0.0, next_step - time.time()))
 
 
 if __name__ == "__main__":
