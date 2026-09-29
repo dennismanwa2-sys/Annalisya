@@ -95,6 +95,11 @@ def main():
         reward_scale, step = ckpt["reward_scale"], ckpt["step"]
         env.unlocked, stage_start = ckpt["unlocked"], ckpt["stage_start"]
         surprise_history = ckpt["surprise_history"]
+        # The log may have rows from after the last checkpoint: drop them.
+        with open(run_dir / "progress.csv", newline="") as f:
+            rows = list(csv.reader(f))
+        with open(run_dir / "progress.csv", "w", newline="") as f:
+            csv.writer(f).writerows([rows[0]] + [r for r in rows[1:] if int(r[0]) <= step])
         print(f"Resumed at step {step:,}, stage {env.unlocked}")
 
     def reward_fn(obs, act, next_obs):
