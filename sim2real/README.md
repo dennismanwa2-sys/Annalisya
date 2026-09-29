@@ -91,3 +91,8 @@ python -m scripts.watch_curious --stage 3
 
 Phase 5A is done when the stages unlock by themselves, exploration jumps as
 each new world opens, and the curious brain explores more than both baselines.
+
+Reference (320k steps): curiosity experienced 39,674 body-state cells vs.
+20,286 for random actions and 13,602 without curiosity. Known limits: the jerk
+penalty (0.05) barely affects the curious brain, and it bumps walls rather
+than avoiding them (curiosity doesn't reward avoiding anything).
