@@ -1,8 +1,9 @@
 """Watch a curiosity-trained ball play, with a live "surprise" meter.
 
 Run from the sim2real folder (after training):
-    python -m scripts.watch_curious
-    python -m scripts.watch_curious --run none      # compare: the no-curiosity brain
+    python -m scripts.watch_curious                  # curious brain, in stage 4
+    python -m scripts.watch_curious --stage 3        # ...in the objects world
+    python -m scripts.watch_curious --run none       # compare: the no-curiosity brain
 
 Surprise = how much the world model's ensemble members disagree about what
 happens next. High = the robot is doing something it doesn't understand yet.
@@ -33,11 +34,12 @@ def on_key(key):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", default="disagreement")
+    parser.add_argument("--stage", type=int, default=4, choices=[1, 2, 3, 4])
     args = parser.parse_args()
 
-    env = make_ball_env()
+    env = make_ball_env(stage=args.stage)
     obs_dim, act_dim = env.observation_space.shape[0], env.action_space.shape[0]
-    ckpt = torch.load(f"runs/curious_{args.run}/brain.pt", weights_only=False)
+    ckpt = torch.load(f"runs/curriculum_{args.run}/brain.pt", weights_only=False)
     actor = Actor(obs_dim, act_dim)
     actor.load_state_dict(ckpt["actor"])
     world_model = WorldModelEnsemble(obs_dim, act_dim, len(env.body.channels))
@@ -74,9 +76,10 @@ def main():
 
             speed = np.linalg.norm(info["privileged"]["velocity"][:2])
             bar = "#" * min(40, int(surprise * 400))
+            distance = obs[env.obs_names.index("distance")] * env.body.p.range_max
             viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                              "surprise\n\nspeed\ndrive\nsteer",
-                              f"{surprise:.4f}\n{bar}\n{speed:.2f} m/s\n"
+                              "surprise\n\nspeed\nlaser\ndrive\nsteer",
+                              f"{surprise:.4f}\n{bar}\n{speed:.2f} m/s\n{distance:.2f} m\n"
                               f"{obs[-2]:+.2f}\n{obs[-1]:+.2f}"))
             viewer.sync()
             time.sleep(max(0.0, next_step - time.time()))

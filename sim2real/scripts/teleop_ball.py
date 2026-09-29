@@ -1,7 +1,8 @@
 """Drive the pendulum ball with the keyboard, through the same environment a brain uses.
 
 Run from the sim2real folder:
-    python -m scripts.teleop_ball
+    python -m scripts.teleop_ball             # flat floor
+    python -m scripts.teleop_ball --stage 4   # walls, objects, ramps, ice, carpet
 
 Keys (click the viewer window first so it has focus):
     Up / Down      drive command +/- 0.1   (forward / backward)
@@ -9,9 +10,10 @@ Keys (click the viewer window first so it has focus):
     Enter          stop: drive and steer back to 0
     Backspace      new episode (random direction, new sensor quirks)
 
-The left panel shows exactly the 12 numbers the brain will receive.
+The left panel shows exactly the numbers the brain will receive.
 """
 
+import argparse
 import math
 import time
 
@@ -51,7 +53,11 @@ def on_key(key):
 
 
 def main():
-    env = make_ball_env()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stage", type=int, default=1, choices=[1, 2, 3, 4])
+    args = parser.parse_args()
+
+    env = make_ball_env(stage=args.stage)
     obs, info = env.reset(seed=0)
     control_dt = env.frame_skip * env.model.opt.timestep
 

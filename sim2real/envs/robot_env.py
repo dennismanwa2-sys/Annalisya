@@ -24,6 +24,7 @@ class RobotEnv(gym.Env):
     def __init__(self, body: Body, world, control_dt=0.02, episode_seconds=20.0,
                  max_sensor_delay=2, max_action_delay=1):
         self.body = body
+        self.world = world
         self.model = world.build(body)
         self.data = mujoco.MjData(self.model)
         self.frame_skip = round(control_dt / self.model.opt.timestep)
@@ -44,6 +45,7 @@ class RobotEnv(gym.Env):
         super().reset(seed=seed)  # sets self.np_random
         mujoco.mj_resetData(self.model, self.data)
         self.body.on_reset(self.model, self.data, self.np_random)
+        self.world.on_reset(self.model, self.data, self.np_random)
         mujoco.mj_forward(self.model, self.data)
 
         self.sensors.reset(self.np_random, self.body.read_sensors(self.model, self.data))
@@ -73,9 +75,9 @@ class RobotEnv(gym.Env):
         return {"privileged": self.body.privileged(self.model, self.data)}
 
 
-def make_ball_env(**kwargs) -> RobotEnv:
-    """The standard setup: pendulum ball on the flat floor."""
+def make_ball_env(stage=1, **kwargs) -> RobotEnv:
+    """The standard setup: the pendulum ball in a curriculum world (1 = flat floor)."""
     from bodies.pendulum_ball import PendulumBall
-    from worlds.flat import FlatWorld
+    from worlds.stages import StageWorld
     control_dt = kwargs.get("control_dt", 0.02)
-    return RobotEnv(PendulumBall(control_dt=control_dt), FlatWorld(), **kwargs)
+    return RobotEnv(PendulumBall(control_dt=control_dt), StageWorld(stage), **kwargs)

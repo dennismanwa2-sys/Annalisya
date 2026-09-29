@@ -45,10 +45,18 @@ class BallParams:
     steer_kv: float = 0.02           # N*m*s/rad, servo damping
     steer_max_torque: float = 0.2    # N*m
 
+    # --- forward distance sensor (VL53L0X laser time-of-flight) ---
+    range_min: float = 0.03          # m, closer than this reads as this
+    range_max: float = 1.2           # m, nothing in range reads as this
+
 
 # Names the rest of the code uses to find things in the model.
 ACTUATORS = ("drive_motor", "steer_servo")  # action order: [drive, steer]
 SHELL_BODY = "shell"
+# Geom groups: the world is in group 0; the robot's internal parts are in group 2
+# so the distance sensor's laser can ignore them (it only "sees" groups 0 and 1).
+INTERNAL_GROUP = 2
+LASER_SEES = np.array([1, 1, 0, 0, 0, 0], dtype=np.uint8)
 
 
 def _box_inertia(mass, size):
@@ -81,6 +89,8 @@ class PendulumBall(Body):
             Channel("accel_z", 10.0, noise=0.1, bias=0.1),
             # Drive motor speed from encoder counts (rad/s).
             Channel("drive_speed", params.drive_no_load_speed, resolution=encoder_step),
+            # Distance to whatever is straight ahead of the pendulum (m).
+            Channel("distance", params.range_max, noise=0.01, resolution=0.001),
         )
 
     def xml(self) -> dict:
@@ -95,7 +105,7 @@ class PendulumBall(Body):
         # Colored dots on the shell so you can see it rotate.
         markers = "\n".join(
             f'<geom type="sphere" size="0.007" pos="{x} {y} {z}" rgba="{c}" '
-            f'contype="0" conaffinity="0"/>'
+            f'contype="0" conaffinity="0" group="{INTERNAL_GROUP}"/>'
             for (x, y, z), c in [
                 ((marker_r, 0, 0), "1 .2 .2 1"), ((-marker_r, 0, 0), "1 .2 .2 1"),
                 ((0, marker_r, 0), ".2 .8 .2 1"), ((0, -marker_r, 0), ".2 .8 .2 1"),
@@ -116,17 +126,19 @@ class PendulumBall(Body):
                armature="{p.drive_armature}" damping="{p.drive_damping}"/>
         <inertial pos="0 0 -0.01" mass="{p.yoke_mass}" diaginertia="1e-5 1e-5 1e-5"/>
         <geom type="cylinder" fromto="0 {-R * 0.95} 0 0 {R * 0.95} 0" size="0.004"
-              rgba=".3 .3 .3 1" contype="0" conaffinity="0"/>
+              rgba=".3 .3 .3 1" contype="0" conaffinity="0" group="{INTERNAL_GROUP}"/>
 
         <!-- Pendulum: tilted sideways by the steer servo. -->
         <body name="pendulum">
           <joint name="steer" type="hinge" axis="-1 0 0" damping="0.001" armature="5e-5"/>
           <inertial pos="0 0 {-l}" mass="{p.bob_mass}" diaginertia="{bob_I[0]} {bob_I[1]} {bob_I[2]}"/>
           <geom type="capsule" fromto="0 0 0 0 0 {-l}" size="0.004"
-                rgba=".3 .3 .3 1" contype="0" conaffinity="0"/>
+                rgba=".3 .3 .3 1" contype="0" conaffinity="0" group="{INTERNAL_GROUP}"/>
           <geom name="bob" type="box" pos="0 0 {-l}" size="{bx} {by} {bz}"
-                rgba=".95 .6 .1 1" contype="0" conaffinity="0"/>
+                rgba=".95 .6 .1 1" contype="0" conaffinity="0" group="{INTERNAL_GROUP}"/>
           <site name="imu" pos="0 0 {-l + bz}" size="0.005"/>
+          <!-- Distance sensor on the front of the bob, looking forward (+x). -->
+          <site name="rangefinder" pos="{bx + 0.001} 0 {-l}" size="0.004" rgba="1 0 0 1"/>
         </body>
       </body>
     </body>"""
@@ -165,7 +177,19 @@ class PendulumBall(Body):
             data.sensor("imu_gyro").data,
             data.sensor("imu_accel").data,
             data.sensor("drive_speed").data,
+            [self._laser_distance(model, data)],
         ])
+
+    def _laser_distance(self, model, data) -> float:
+        """Cast a ray forward from the sensor. It ignores the robot's own parts
+        (clear shell and internals), like a sensor looking out through a window."""
+        site = model.site("rangefinder").id
+        forward = data.site_xmat[site].reshape(3, 3)[:, 0]
+        hit = mujoco.mj_ray(model, data, data.site_xpos[site], forward, LASER_SEES, 1,
+                            model.body(SHELL_BODY).id, np.zeros(1, np.int32))
+        if hit < 0 or hit > self.p.range_max:
+            return self.p.range_max
+        return max(hit, self.p.range_min)
 
     def privileged(self, model, data) -> dict:
         axle = data.xmat[model.body(SHELL_BODY).id].reshape(3, 3)[:, 1]

@@ -7,8 +7,9 @@ onto a cheap real robot. The first body is a pendulum-driven rolling ball.
 
 ```
 bodies/base.py            what every robot body must provide
-bodies/pendulum_ball.py   the ball: physical parameters, sensors, actuators
-worlds/flat.py            curriculum stage 1: flat floor (+ physics timestep, friction)
+bodies/pendulum_ball.py   the ball: physical parameters, sensors (incl. laser), actuators
+worlds/stages.py          curriculum worlds 1-4: floor, walls, objects, ramps & surfaces
+envs/curriculum.py        one env holding all stages; unlocks them one by one
 envs/realism.py           sensor noise/bias/delay/rounding, actuator delay/deadband
 envs/robot_env.py         Gymnasium environment = body + world + realism
 tasks/go_to.py            task wrapper: roll to a random target (reward + goal inputs)
@@ -21,9 +22,10 @@ scripts/teleop_ball.py    drive the ball with the keyboard, through the environm
 scripts/train_go_to.py    Phase 3: train the go-to-target brain with SAC
 scripts/evaluate_go_to.py success rate vs. a random brain + path plot
 scripts/watch_go_to.py    watch the trained brain in the viewer
-scripts/train_curious.py  Phase 4: curiosity-only training (--reward disagreement/error/none)
-scripts/evaluate_curious.py compare exploration of all curious runs vs. random
-scripts/watch_curious.py  watch the curious brain with a live "surprise" meter
+scripts/train_curious.py  Phases 4-5A: curiosity through the curriculum
+                          (--reward disagreement/none/random/error, --max-stage)
+scripts/evaluate_curious.py compare all curriculum runs: exploration, pushing, jerk
+scripts/watch_curious.py  watch a curious brain (--stage) with a live "surprise" meter
 ```
 
 ## Phase 1 — setup (Windows)
@@ -70,12 +72,22 @@ Phase 3 is done when the trained brain reaches most targets (reference run:
 
 ## Phase 4 — curiosity
 
+Phase 4 ran on the flat floor only. Since Phase 5A, the same script runs the
+whole curriculum; `--max-stage 1` repeats the Phase 4 setup.
+
+Reference (flat floor, 200k steps): curiosity explored 7,885 body-state cells
+vs. 6,882 without curiosity.
+
+## Phase 5A — curriculum worlds and the distance sensor
+
 ```powershell
-python -m scripts.train_curious                  # ~40-60 min
-python -m scripts.train_curious --reward none    # control experiment (optional)
+python -m scripts.teleop_ball --stage 4             # drive around the new worlds
+python -m scripts.train_curious                     # ~1-1.5 h
+python -m scripts.train_curious --reward none       # control (optional)
+python -m scripts.train_curious --reward random     # baseline (optional, faster)
 python -m scripts.evaluate_curious
-python -m scripts.watch_curious
+python -m scripts.watch_curious --stage 3
 ```
 
-Phase 4 is done when the curious brain explores clearly more body states than
-the random and no-curiosity brains (reference: 4,351 vs. 3,326 and 1,701).
+Phase 5A is done when the stages unlock by themselves, exploration jumps as
+each new world opens, and the curious brain explores more than both baselines.
