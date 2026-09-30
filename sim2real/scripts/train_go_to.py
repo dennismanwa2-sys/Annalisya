@@ -22,6 +22,22 @@ from stable_baselines3.common.logger import configure
 from tasks.go_to import make_go_to_env
 
 
+class KeepLatestCheckpoint(CheckpointCallback):
+    """Save a checkpoint every so often, but keep only the newest one on disk
+    (each replay-buffer file can be 150+ MB)."""
+
+    def _on_step(self) -> bool:
+        super()._on_step()
+        if self.n_calls % self.save_freq == 0:
+            folder = Path(self.save_path)
+            steps = lambda p: int(p.stem.split("_")[-2])
+            newest = max(steps(p) for p in folder.glob("sac_*_steps.zip"))
+            for old in folder.glob("sac_*_steps.*"):
+                if steps(old) < newest:
+                    old.unlink()
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--steps", type=int, default=300_000)
@@ -50,7 +66,15 @@ def main():
         model = SAC.load(latest, env=env, device="cpu")
         model.load_replay_buffer(str(latest).replace("sac_", "sac_replay_buffer_")
                                  .replace(".zip", ".pkl"))
+        # Keep the log so far: SB3 starts a fresh progress.csv on every run.
+        log = run_dir / "progress.csv"
+        if log.exists():
+            log.rename(run_dir / f"progress_until_{model.num_timesteps}.csv")
     else:
+        # A fresh run: checkpoints from an older run in this folder would never be
+        # resumed, and would confuse "keep the newest", so remove them.
+        for old in checkpoints.glob("sac_*_steps.*"):
+            old.unlink()
         model = SAC(
             "MlpPolicy", env,
             policy_kwargs=dict(net_arch=[64, 64]),  # small enough for an ESP32 later
@@ -64,9 +88,10 @@ def main():
     model.set_logger(configure(str(run_dir), ["stdout", "csv"]))
 
     model.learn(
-        total_timesteps=args.steps,
-        callback=CheckpointCallback(25_000, str(checkpoints), name_prefix="sac",
-                                    save_replay_buffer=True),
+        # When resuming, SB3 counts these steps on top of the ones already done.
+        total_timesteps=args.steps - (model.num_timesteps if args.resume else 0),
+        callback=KeepLatestCheckpoint(25_000, str(checkpoints), name_prefix="sac",
+                                      save_replay_buffer=True),
         log_interval=10,  # print a progress table every 10 episodes
         reset_num_timesteps=not args.resume,
     )

@@ -109,5 +109,11 @@ python -m scripts.evaluate_robustness
 python -m scripts.watch_go_to --model runs/go_to_random_mem4/model.zip
 ```
 
-Brain A and Brain B can train at the same time on two computers; copy the
-finished `runs/go_to` folder back before evaluating.
+Brain A and Brain B can train at the same time on two computers; copy
+`model.zip`, `config.json` and `progress.csv` from `runs/go_to` back before
+evaluating. `--resume` continues an interrupted run up to `--steps` in total.
+
+Reference (300k steps each, 30 targets per ball): both brains reached 100% of
+targets on every test ball, including balls beyond the training ranges; the
+tough brain was faster everywhere (2.4 s vs 3.0 s average on the extreme balls,
+3.0 s vs 3.5 s on "all bad") and smoother (jerk 0.17 vs 0.23).

@@ -4,8 +4,9 @@ Run from the sim2real folder (after training):
     python -m scripts.evaluate_robustness
     python -m scripts.evaluate_robustness --brains runs/go_to runs/go_to_random_mem4
 
-Each brain is tested on the same targets with a set of "extreme" balls, all at
-the edges of the randomization ranges.
+Each brain is tested on the same targets with "extreme" balls: first at the edges
+of the randomization ranges, then beyond them. Each cell shows the share of
+targets reached and the average time it took.
 """
 
 import argparse
@@ -28,11 +29,16 @@ CONDITIONS = {
     "draining battery": {"battery_sag": 0.2},
     "noisy sensors": {"noise": 2.0},
     "everything at once": BAD,
+    "beyond: weaker motor": {"motor_strength": 0.45, "motor_speed": 0.7},
+    "beyond: heavier": {"shell_mass": 1.5, "pendulum_mass": 1.5},
+    "beyond: ice": {"floor_grip": 0.2},
+    "beyond: all bad": {**BAD, "motor_strength": 0.5, "shell_mass": 1.4,
+                        "pendulum_mass": 1.4, "floor_grip": 0.25, "deadband": 0.3},
 }
 
 
 def test(model, env, physics, episodes):
-    successes, jerks = 0, []
+    successes, times, jerks = 0, [], []
     for i in range(episodes):
         obs, _ = env.reset(seed=5000 + i, options={"physics": physics})
         done, last = False, np.zeros(2)
@@ -42,8 +48,10 @@ def test(model, env, physics, episodes):
             jerks.append(np.abs(applied - last).sum())
             last = applied.copy()
             done = terminated or truncated
-        successes += info["is_success"]
-    return successes / episodes, np.mean(jerks)
+        if info["is_success"]:
+            successes += 1
+            times.append(env.unwrapped.steps * 0.02)
+    return successes / episodes, np.mean(times) if times else float("nan"), np.mean(jerks)
 
 
 def main():
@@ -55,27 +63,29 @@ def main():
     args = parser.parse_args()
 
     names = [Path(b).name for b in args.brains]
-    print(f"Targets reached ({args.episodes} tries each):\n")
-    print(f"{'':20}" + "".join(f"{n:>22}" for n in names))
+    print(f"Targets reached / average time ({args.episodes} tries each):\n")
+    print(f"{'':22}" + "".join(f"{n:>22}" for n in names))
     results = {n: [] for n in names}
+    times = {n: [] for n in names}
     brains = []
     for b in args.brains:
         model = SAC.load(Path(b) / "model.zip", device="cpu")
         brains.append((model, env_for_brain(Path(b) / "model.zip")))
     jerk = {n: [] for n in names}
     for condition, physics in CONDITIONS.items():
-        row = f"{condition:20}"
+        row = f"{condition:22}"
         for name, (model, env) in zip(names, brains):
-            rate, j = test(model, env, physics, args.episodes)
+            rate, t, j = test(model, env, physics, args.episodes)
             results[name].append(rate)
+            times[name].append(t)
             jerk[name].append(j)
-            row += f"{rate:>22.0%}"
+            row += f"{rate:>14.0%} {t:5.1f} s"
         print(row)
 
-    print(f"\n{'average, extremes':20}" + "".join(
-        f"{np.mean(results[n][1:]):>22.0%}" for n in names))
-    print(f"{'motor jerk':20}" + "".join(f"{np.mean(jerk[n]):>22.2f}" for n in names))
-    print(f"{'brain size':20}" + "".join(
+    print(f"\n{'average, extremes':22}" + "".join(
+        f"{np.mean(results[n][1:]):>14.0%} {np.nanmean(times[n][1:]):5.1f} s" for n in names))
+    print(f"{'motor jerk':22}" + "".join(f"{np.mean(jerk[n]):>22.2f}" for n in names))
+    print(f"{'brain size':22}" + "".join(
         f"{sum(p.numel() for p in m.policy.actor.parameters()) * 4 / 1024:>19.0f} KB"
         for m, _ in brains))
 
