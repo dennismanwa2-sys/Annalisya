@@ -6,6 +6,10 @@
 obs    = the real robot's sensor numbers (noisy, normalized) + its last command
 action = one number in -1..1 per actuator
 info["privileged"] = simulation-only truth (position etc.), never part of obs
+
+Physics each episode: the design values, or with randomize=True a random
+variation (domain randomization), or a specific one via
+env.reset(options={"physics": {...}}) for testing.
 """
 
 import gymnasium as gym
@@ -16,23 +20,37 @@ from bodies.base import Body
 from envs.realism import ActuatorModel, SensorModel
 
 OBS_LIMIT = 10.0  # normalized readings are clipped to +/- this
+MAX_SENSOR_DELAY, MAX_ACTION_DELAY = 3, 2  # control steps (20 ms each)
+
+
+def sample_realism(rng, randomize) -> dict:
+    """Delays, noise and battery sag. Randomized episodes get wider ranges."""
+    if not randomize:
+        return {"sensor_delay": int(rng.integers(0, 3)), "action_delay": int(rng.integers(0, 2))}
+    return {"sensor_delay": int(rng.integers(0, MAX_SENSOR_DELAY + 1)),
+            "action_delay": int(rng.integers(0, MAX_ACTION_DELAY + 1)),
+            "noise": rng.uniform(0.5, 2.0), "battery_sag": rng.uniform(0.0, 0.2)}
 
 
 class RobotEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, body: Body, world, control_dt=0.02, episode_seconds=20.0,
-                 max_sensor_delay=2, max_action_delay=1):
+                 randomize=False, max_command_change=0.25):
         self.body = body
         self.world = world
         self.model = world.build(body)
         self.data = mujoco.MjData(self.model)
         self.frame_skip = round(control_dt / self.model.opt.timestep)
         self.max_steps = round(episode_seconds / control_dt)
+        self.randomize = randomize
+        # Slew-rate limit: how much a motor command may change per step. The real
+        # robot's firmware does the same, to protect the gearbox and battery.
+        self.max_command_change = max_command_change
 
         self.actuator_ids = [self.model.actuator(name).id for name in body.actuators]
-        self.sensors = SensorModel(body.channels, max_sensor_delay)
-        self.actuation = ActuatorModel(body.deadband, max_action_delay)
+        self.sensors = SensorModel(body.channels, MAX_SENSOR_DELAY)
+        self.actuation = ActuatorModel(body.battery_powered, MAX_ACTION_DELAY)
 
         n_act = len(body.actuators)
         self.obs_names = ([c.name for c in body.channels]
@@ -43,21 +61,40 @@ class RobotEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)  # sets self.np_random
+        rng = self.np_random
+        if options and "physics" in options:
+            physics = {**sample_realism(rng, False), **options["physics"]}
+        elif self.randomize:
+            physics = {**self.body.sample_physics(rng), **self.world.sample_physics(rng),
+                       **sample_realism(rng, True)}
+        else:
+            physics = sample_realism(rng, False)
+        self.physics = physics
+        self.body.apply_physics(self.model, physics)
+        self.world.apply_physics(self.model, physics)
+        mujoco.mj_setConst(self.model, self.data)
+
         mujoco.mj_resetData(self.model, self.data)
-        self.body.on_reset(self.model, self.data, self.np_random)
-        self.world.on_reset(self.model, self.data, self.np_random)
+        self.body.on_reset(self.model, self.data, rng)
+        self.world.on_reset(self.model, self.data, rng)
         mujoco.mj_forward(self.model, self.data)
 
-        self.sensors.reset(self.np_random, self.body.read_sensors(self.model, self.data))
-        self.actuation.reset(self.np_random)
+        self.sensors.reset(rng, self.body.read_sensors(self.model, self.data),
+                           physics["sensor_delay"], physics.get("noise", 1.0))
+        self.actuation.reset(physics["action_delay"], self.body.deadband,
+                             physics.get("battery_sag", 0.0))
         self.last_action = np.zeros(len(self.actuator_ids))
         self.steps = 0
         return self._observe(), self._info()
 
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
+        if self.max_command_change:
+            change = np.clip(action - self.last_action,
+                             -self.max_command_change, self.max_command_change)
+            action = self.last_action + change
         self.last_action = action
-        self.data.ctrl[self.actuator_ids] = self.actuation(action)
+        self.data.ctrl[self.actuator_ids] = self.actuation(action, self.steps / self.max_steps)
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)
         self.steps += 1

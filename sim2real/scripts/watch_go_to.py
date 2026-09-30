@@ -15,7 +15,7 @@ import mujoco.viewer
 import numpy as np
 from stable_baselines3 import SAC
 
-from tasks.go_to import make_go_to_env
+from tasks.go_to import env_for_brain
 
 KEY_BACKSPACE = 259
 new_target = {"now": False}
@@ -27,11 +27,11 @@ def on_key(key):
 
 
 def draw_target(viewer, env):
-    x, y = env.target
+    x, y = env.get_wrapper_attr("target")
     with viewer.lock():
         mujoco.mjv_initGeom(
             viewer.user_scn.geoms[0], type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-            size=[env.reach_radius, 0.002, 0], pos=[x, y, 0.002],
+            size=[env.get_wrapper_attr("reach_radius"), 0.002, 0], pos=[x, y, 0.002],
             mat=np.eye(3).flatten(), rgba=[1, 0.2, 0.2, 0.6])
         viewer.user_scn.ngeom = 1
 
@@ -41,7 +41,7 @@ def main():
     parser.add_argument("--model", default="runs/go_to/model.zip")
     args = parser.parse_args()
 
-    env = make_go_to_env()
+    env = env_for_brain(args.model)
     robot = env.unwrapped
     model = SAC.load(args.model, device="cpu")
     control_dt = robot.frame_skip * robot.model.opt.timestep
@@ -74,7 +74,7 @@ def main():
 
             viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
                               "distance\nreached",
-                              f"{env.last_distance:.2f} m\n{reached} / {tried}"))
+                              f"{env.get_wrapper_attr('last_distance'):.2f} m\n{reached} / {tried}"))
             viewer.sync()
             time.sleep(max(0.0, next_step - time.time()))
 

@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from stable_baselines3 import SAC
 
-from tasks.go_to import make_go_to_env
+from tasks.go_to import env_for_brain
 
 
 def run_episodes(env, act, episodes, seed):
@@ -28,7 +28,7 @@ def run_episodes(env, act, episodes, seed):
         if info["is_success"]:
             successes += 1
             times.append(env.unwrapped.steps * 0.02)
-        paths.append((np.array(path), env.target.copy()))
+        paths.append((np.array(path), env.get_wrapper_attr("target").copy()))
     return successes / episodes, (np.mean(times) if times else float("nan")), paths
 
 
@@ -55,7 +55,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=50)
     args = parser.parse_args()
 
-    env = make_go_to_env()
+    env = env_for_brain(args.model)
     model = SAC.load(args.model, device="cpu")
 
     rate, secs, paths = run_episodes(
@@ -70,7 +70,7 @@ def main():
     print(f"\nBrain size: {n_params:,} numbers = {n_params * 4 / 1024:.0f} KB "
           f"(an ESP32 has ~500 KB of RAM)")
 
-    plot_paths(paths[:12], env.reach_radius)
+    plot_paths(paths[:12], env.get_wrapper_attr("reach_radius"))
 
 
 if __name__ == "__main__":

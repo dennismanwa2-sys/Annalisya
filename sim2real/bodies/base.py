@@ -28,6 +28,8 @@ class Body(ABC):
     deadband: tuple
     # The sensor numbers the real robot can measure, in the order read_sensors returns.
     channels: tuple
+    # Which actuators are driven by battery voltage (they weaken as it drains).
+    battery_powered: tuple
 
     @abstractmethod
     def xml(self) -> dict:
@@ -44,3 +46,10 @@ class Body(ABC):
     def on_reset(self, model: mujoco.MjModel, data: mujoco.MjData,
                  rng: np.random.Generator) -> None:
         """Set a (possibly random) starting state. Default: the model's initial pose."""
+
+    def sample_physics(self, rng: np.random.Generator) -> dict:
+        """Random physical variations for domain randomization. Default: none."""
+        return {}
+
+    def apply_physics(self, model: mujoco.MjModel, physics: dict) -> None:
+        """Set the model's physics from `physics`; missing keys mean the design value."""

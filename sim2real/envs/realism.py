@@ -1,7 +1,8 @@
 """Make perfect simulated signals as imperfect as real hardware.
 
 SensorModel:   perfect readings  -> delayed, biased, noisy, rounded, normalized
-ActuatorModel: brain's commands  -> delayed, with small commands ignored (deadband)
+ActuatorModel: brain's commands  -> delayed, weakened by battery sag, with small
+                                    commands ignored (deadband)
 
 Each episode draws a new delay and new sensor biases, so the brain can't
 memorize one particular robot's quirks.
@@ -13,25 +14,26 @@ import numpy as np
 
 
 class SensorModel:
-    def __init__(self, channels, max_delay_steps=2):
+    def __init__(self, channels, max_delay_steps=3):
         self.scale = np.array([c.scale for c in channels])
         self.noise = np.array([c.noise for c in channels])
         self.bias_std = np.array([c.bias for c in channels])
         self.resolution = np.array([c.resolution for c in channels])
-        self.max_delay = max_delay_steps
         self.buffer = deque(maxlen=max_delay_steps + 1)
 
-    def reset(self, rng: np.random.Generator, first_reading: np.ndarray):
+    def reset(self, rng: np.random.Generator, first_reading: np.ndarray,
+              delay: int, noise_scale: float = 1.0):
         self.rng = rng
-        self.bias = rng.normal(0.0, self.bias_std)
-        self.delay = int(rng.integers(0, self.max_delay + 1))
+        self.noise_scale = noise_scale
+        self.bias = rng.normal(0.0, self.bias_std) * noise_scale
+        self.delay = delay
         self.buffer.clear()
         self.buffer.extend([first_reading] * self.buffer.maxlen)
 
     def __call__(self, clean: np.ndarray) -> np.ndarray:
         self.buffer.append(clean)
         reading = self.buffer[-1 - self.delay] + self.bias
-        reading = reading + self.rng.normal(0.0, 1.0, reading.shape) * self.noise
+        reading = reading + self.rng.normal(0.0, 1.0, reading.shape) * self.noise * self.noise_scale
         rounded = self.resolution > 0
         reading[rounded] = (np.round(reading[rounded] / self.resolution[rounded])
                             * self.resolution[rounded])
@@ -39,18 +41,22 @@ class SensorModel:
 
 
 class ActuatorModel:
-    def __init__(self, deadband, max_delay_steps=1):
-        self.deadband = np.array(deadband)
-        self.max_delay = max_delay_steps
+    def __init__(self, battery_powered, max_delay_steps=2):
+        # Which commands are motor voltages (weaken as the battery drains).
+        self.battery_powered = np.array(battery_powered)
         self.buffer = deque(maxlen=max_delay_steps + 1)
 
-    def reset(self, rng: np.random.Generator):
-        self.delay = int(rng.integers(0, self.max_delay + 1))
+    def reset(self, delay: int, deadband, battery_sag: float = 0.0):
+        self.delay = delay
+        self.deadband = np.array(deadband)
+        self.battery_sag = battery_sag  # fraction of motor strength lost by episode end
         self.buffer.clear()
         self.buffer.extend([np.zeros_like(self.deadband)] * self.buffer.maxlen)
 
-    def __call__(self, command: np.ndarray) -> np.ndarray:
+    def __call__(self, command: np.ndarray, progress: float) -> np.ndarray:
+        """progress = how far through the episode we are (0..1)."""
         self.buffer.append(command)
         applied = self.buffer[-1 - self.delay].copy()
         applied[np.abs(applied) < self.deadband] = 0.0
+        applied[self.battery_powered] *= 1.0 - self.battery_sag * progress
         return applied

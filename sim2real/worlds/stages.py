@@ -127,6 +127,15 @@ class StageWorld:
 """
         return mujoco.MjModel.from_xml_string(xml)
 
+    def sample_physics(self, rng: np.random.Generator) -> dict:
+        """A random floor, from slippery to grippy, smooth to rug-like."""
+        return {"floor_grip": rng.uniform(0.4, 1.2), "rolling_resistance": rng.uniform(0.5, 3.0)}
+
+    def apply_physics(self, model, physics: dict) -> None:
+        model.geom_friction[model.geom("floor").id] = [
+            physics.get("floor_grip", self.slide_friction), self.spin_friction,
+            self.roll_friction * physics.get("rolling_resistance", 1.0)]
+
     def on_reset(self, model, data, rng: np.random.Generator) -> None:
         """Scatter the objects to new random spots, away from the ball and ramps."""
         if self.stage < 3:

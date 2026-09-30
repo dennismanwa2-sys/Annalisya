@@ -68,6 +68,7 @@ def _box_inertia(mass, size):
 
 class PendulumBall(Body):
     actuators = ACTUATORS
+    battery_powered = (True, False)  # the drive motor weakens as the battery drains
 
     def __init__(self, params: BallParams = BallParams(), control_dt: float = 0.02):
         self.p = params
@@ -199,6 +200,61 @@ class PendulumBall(Body):
             "velocity": data.sensor("true_velocity").data.copy(),
             "heading": math.atan2(forward[1], forward[0]),
         }
+
+    def sample_physics(self, rng) -> dict:
+        """A random variation of this ball, for domain randomization."""
+        u = rng.uniform
+        return {
+            "shell_mass": u(0.8, 1.2),        # multipliers of the design values...
+            "pendulum_mass": u(0.8, 1.2),
+            "pendulum_length": u(0.85, 1.15),
+            "motor_strength": u(0.7, 1.3),
+            "motor_speed": u(0.8, 1.2),
+            "servo_stiffness": u(0.7, 1.3),
+            "deadband": u(0.05, 0.2),          # ...except these, which are values
+            "imu_tilt_deg": tuple(u(-3, 3, size=2)),
+        }
+
+    def apply_physics(self, model, physics: dict) -> None:
+        p, f = self.p, physics.get
+        if not hasattr(self, "_design"):  # remember the design values once
+            ids = [model.body(n).id for n in (SHELL_BODY, "yoke", "pendulum")]
+            self._design = {"mass": model.body_mass[ids].copy(),
+                            "inertia": model.body_inertia[ids].copy(),
+                            "bob_com": model.body_ipos[ids[2]].copy()}
+            self._ids = ids
+        shell, yoke, bob = self._ids
+        d = self._design
+
+        # Masses (inertia scales with mass) and how far the weight hangs.
+        for i, body, factor in [(0, shell, f("shell_mass", 1.0)),
+                                (1, yoke, f("pendulum_mass", 1.0)),
+                                (2, bob, f("pendulum_mass", 1.0))]:
+            model.body_mass[body] = d["mass"][i] * factor
+            model.body_inertia[body] = d["inertia"][i] * factor
+        model.body_ipos[bob] = d["bob_com"] * f("pendulum_length", 1.0)
+
+        # Drive motor: torque = stall * command - (stall / no_load_speed) * speed
+        stall = p.drive_stall_torque * f("motor_strength", 1.0)
+        no_load = p.drive_no_load_speed * f("motor_speed", 1.0)
+        drive = model.actuator("drive_motor").id
+        model.actuator_gainprm[drive, 0] = stall
+        model.actuator_biasprm[drive, 2] = -stall / no_load
+        model.actuator_forcerange[drive] = [-stall, stall]
+        self.deadband = (f("deadband", p.drive_deadband), 0.0)
+
+        # Steering servo stiffness and damping.
+        k = f("servo_stiffness", 1.0)
+        steer = model.actuator("steer_servo").id
+        model.actuator_gainprm[steer, 0] = p.steer_kp * k * p.steer_max_angle
+        model.actuator_biasprm[steer, 1:3] = [-p.steer_kp * k, -p.steer_kv * k]
+
+        # IMU glued on slightly crooked.
+        ax, ay = np.radians(f("imu_tilt_deg", (0.0, 0.0)))
+        quat = np.empty(4)
+        mujoco.mju_mulQuat(quat, [np.cos(ax / 2), np.sin(ax / 2), 0, 0],
+                           [np.cos(ay / 2), 0, np.sin(ay / 2), 0])
+        model.site_quat[model.site("imu").id] = quat
 
     def on_reset(self, model, data, rng) -> None:
         # Face a random direction so the brain can't learn "forward is always +x".

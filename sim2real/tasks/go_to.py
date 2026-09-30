@@ -8,7 +8,9 @@ Where the goal numbers come from on the real robot: an overhead camera tracking
 the ball (Phase 7) tells it how far away the target is and in which direction.
 """
 
+import json
 import math
+from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
@@ -67,6 +69,20 @@ class GoToTarget(gym.Wrapper):
         return np.concatenate([obs, np.clip(goal, -OBS_LIMIT, OBS_LIMIT)]).astype(np.float32)
 
 
-def make_go_to_env(**kwargs):
+def make_go_to_env(memory=1, **kwargs):
+    """Ball + go-to task. memory > 1 shows the brain its last `memory` observations."""
+    from envs.memory import FrameStack
     from envs.robot_env import make_ball_env
-    return GoToTarget(make_ball_env(**kwargs))
+    env = GoToTarget(make_ball_env(**kwargs))
+    return FrameStack(env, memory) if memory > 1 else env
+
+
+def env_for_brain(model_path):
+    """Rebuild the environment a saved brain was trained in (from its config.json)."""
+    model_path = Path(model_path)
+    for folder in (model_path.parent, model_path.parent.parent):  # run dir or checkpoints/
+        if (folder / "config.json").exists():
+            config = json.loads((folder / "config.json").read_text())
+            return make_go_to_env(memory=config.get("memory", 1),
+                                  randomize=config.get("randomize", False))
+    return make_go_to_env()  # runs from before Phase 5B

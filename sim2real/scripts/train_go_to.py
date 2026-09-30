@@ -1,14 +1,17 @@
-"""Phase 3: teach the ball to roll to a target, with SAC (Stable-Baselines3).
+"""Teach the ball to roll to a target, with SAC (Stable-Baselines3). Phases 3 and 5B.
 
 Run from the sim2real folder:
-    python -m scripts.train_go_to                  # 150k steps, ~20-40 min on a laptop
-    python -m scripts.train_go_to --steps 20000    # quick smoke test
-    python -m scripts.train_go_to --resume         # continue from the last checkpoint
+    python -m scripts.train_go_to                           # Brain A: one fixed ball
+    python -m scripts.train_go_to --randomize --memory 4    # Brain B: tough brain
+    python -m scripts.train_go_to --steps 20000             # quick smoke test
+    python -m scripts.train_go_to --resume                  # continue (same options!)
 
-Saves to runs/go_to/: model.zip (the brain), checkpoints/, and progress.csv.
+Saves to runs/go_to[_random][_mem4]/: model.zip (the brain), config.json (how it
+was trained), checkpoints/, and progress.csv.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import torch
@@ -18,19 +21,28 @@ from stable_baselines3.common.logger import configure
 
 from tasks.go_to import make_go_to_env
 
-RUN_DIR = Path("runs") / "go_to"
-
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--steps", type=int, default=150_000)
+    parser.add_argument("--steps", type=int, default=300_000)
+    parser.add_argument("--randomize", action="store_true",
+                        help="new random physics every episode (domain randomization)")
+    parser.add_argument("--memory", type=int, default=1,
+                        help="how many recent observations the brain sees at once")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
-    torch.set_num_threads(2)  # tiny networks: more threads just adds overhead
-    env = make_go_to_env()
-    checkpoints = RUN_DIR / "checkpoints"
+    torch.set_num_threads(args.threads)  # tiny networks: more threads can add overhead
+    name = "go_to" + ("_random" if args.randomize else "") + (
+        f"_mem{args.memory}" if args.memory > 1 else "")
+    run_dir = Path("runs") / name
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "config.json").write_text(
+        json.dumps({"randomize": args.randomize, "memory": args.memory}))
+    env = make_go_to_env(memory=args.memory, randomize=args.randomize)
+    checkpoints = run_dir / "checkpoints"
 
     if args.resume:
         latest = max(checkpoints.glob("sac_*_steps.zip"), key=lambda p: p.stat().st_mtime)
@@ -49,7 +61,7 @@ def main():
             device="cpu",
             verbose=1,
         )
-    model.set_logger(configure(str(RUN_DIR), ["stdout", "csv"]))
+    model.set_logger(configure(str(run_dir), ["stdout", "csv"]))
 
     model.learn(
         total_timesteps=args.steps,
@@ -58,8 +70,8 @@ def main():
         log_interval=10,  # print a progress table every 10 episodes
         reset_num_timesteps=not args.resume,
     )
-    model.save(RUN_DIR / "model")
-    print(f"Saved {RUN_DIR / 'model.zip'}")
+    model.save(run_dir / "model")
+    print(f"Saved {run_dir / 'model.zip'}")
 
 
 if __name__ == "__main__":

@@ -10,8 +10,10 @@ bodies/base.py            what every robot body must provide
 bodies/pendulum_ball.py   the ball: physical parameters, sensors (incl. laser), actuators
 worlds/stages.py          curriculum worlds 1-4: floor, walls, objects, ramps & surfaces
 envs/curriculum.py        one env holding all stages; unlocks them one by one
-envs/realism.py           sensor noise/bias/delay/rounding, actuator delay/deadband
+envs/realism.py           sensor noise/bias/delay/rounding; actuator delay/deadband/battery sag
 envs/robot_env.py         Gymnasium environment = body + world + realism
+                          (randomize=True: new physics every episode; slew-rate limit)
+envs/memory.py            FrameStack: the brain sees its last few observations
 tasks/go_to.py            task wrapper: roll to a random target (reward + goal inputs)
 brain/sac.py              our own SAC (rewards computed fresh at sample time)
 brain/world_model.py      ensemble world model; curiosity = members' disagreement
@@ -22,6 +24,7 @@ scripts/teleop_ball.py    drive the ball with the keyboard, through the environm
 scripts/train_go_to.py    Phase 3: train the go-to-target brain with SAC
 scripts/evaluate_go_to.py success rate vs. a random brain + path plot
 scripts/watch_go_to.py    watch the trained brain in the viewer
+scripts/evaluate_robustness.py  Phase 5B: go-to brains tested on extreme balls
 scripts/train_curious.py  Phases 4-5A: curiosity through the curriculum
                           (--reward disagreement/none/random/error, --max-stage)
 scripts/evaluate_curious.py compare all curriculum runs: exploration, pushing, jerk
@@ -96,3 +99,15 @@ Reference (320k steps): curiosity experienced 39,674 body-state cells vs.
 20,286 for random actions and 13,602 without curiosity. Known limits: the jerk
 penalty (0.05) barely affects the curious brain, and it bumps walls rather
 than avoiding them (curiosity doesn't reward avoiding anything).
+
+## Phase 5B — tough brains: domain randomization, memory, smooth motors
+
+```powershell
+python -m scripts.train_go_to                          # Brain A: one fixed ball
+python -m scripts.train_go_to --randomize --memory 4   # Brain B: tough brain
+python -m scripts.evaluate_robustness
+python -m scripts.watch_go_to --model runs/go_to_random_mem4/model.zip
+```
+
+Brain A and Brain B can train at the same time on two computers; copy the
+finished `runs/go_to` folder back before evaluating.
