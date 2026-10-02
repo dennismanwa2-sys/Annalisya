@@ -25,6 +25,8 @@ import numpy as np
 FEATURES = ("speed", "turn", "distance", "tilt")
 SCALE = np.array([8.0, 1.5, 1.2, 0.3])        # typical size of each feature
 TOLERANCE = np.array([1.0, 0.3, 0.08, 0.07])  # "close enough" counts as on target
+TRUST_LASER_TILT = 0.1  # rad (~6 deg): beyond this the laser may be seeing the floor
+LASER_MAX = 1.2
 GOAL_SECONDS = 8.0     # each goal lasts this long (approach needs time to reach a wall)
 EPISODE_SECONDS = 24.0  # 3 goals per episode
 
@@ -75,11 +77,16 @@ class SensorGoals:
         For distance goals only the distance counts along the way; "stopped" and
         "level" just have to hold at the end (the bonus). Otherwise rolling toward
         a far wall looks like a bad idea: it costs speed and tilt penalties long
-        before the laser can see the wall getting closer.
+        before the laser can see the wall getting closer. And a tilted laser is
+        treated as seeing nothing: otherwise tipping it at the floor would look
+        like getting closer to a wall.
         """
         mask = np.asarray(mask)
         along_the_way = mask.copy()
         along_the_way[..., [0, 3]] *= 1 - mask[..., 2:3]
+        features = np.array(features, dtype=np.float32)
+        tilted = np.abs(features[..., 3]) > TRUST_LASER_TILT
+        features[..., 2] = np.where(tilted, LASER_MAX, features[..., 2])
         error = np.abs(features - target) / SCALE * along_the_way
         return -error.sum(-1) + SensorGoals.on_target(features, target, mask)
 
