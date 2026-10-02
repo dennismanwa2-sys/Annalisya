@@ -20,7 +20,8 @@ import numpy as np
 FEATURES = ("speed", "turn", "distance")
 SCALE = np.array([8.0, 1.5, 1.2])     # typical size of each feature (for inputs/reward)
 TOLERANCE = np.array([1.0, 0.3, 0.08])  # "close enough" counts as on target
-GOAL_SECONDS = 5.0                       # each goal lasts this long, then a new one
+GOAL_SECONDS = 8.0     # each goal lasts this long (approach needs time to reach a wall)
+EPISODE_SECONDS = 24.0  # 3 goals per episode
 
 # name: function(rng) -> (target, mask)
 GOAL_TYPES = {
@@ -110,5 +111,5 @@ def make_goal_env(stage=3, memory=4, randomize=True):
     with domain randomization and short-term memory from Phase 5B."""
     from envs.memory import FrameStack
     from envs.robot_env import make_ball_env
-    env = make_ball_env(stage=stage, randomize=randomize)
+    env = make_ball_env(stage=stage, randomize=randomize, episode_seconds=EPISODE_SECONDS)
     return (FrameStack(env, memory) if memory > 1 else env), SensorGoals(env.obs_names, memory)

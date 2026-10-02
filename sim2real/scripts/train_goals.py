@@ -6,7 +6,7 @@ Run from the sim2real folder:
     python -m scripts.train_goals --steps 20000       # quick smoke test
     python -m scripts.train_goals --resume            # continue (same options!)
 
-Every 5 s the ball gets a new practice goal ("roll at 4 rad/s", "turn left",
+Every 8 s the ball gets a new practice goal ("roll at 4 rad/s", "turn left",
 "stop 30 cm from the wall", ...). Hindsight relabeling turns misses into
 lessons; the optional curiosity bonus keeps it exploring.
 

@@ -5,7 +5,7 @@ Run from the sim2real folder (after training):
     python -m scripts.evaluate_goals --runs goals goals_curious
 
 Each brain gets the same goals in the same worlds, starting from rest. A goal
-lasts 5 s; the score is how much of the second half it spent on target.
+lasts 8 s; the score is how much of the second half it spent on target.
 "New goals" are values it never practiced (outside the training ranges).
 """
 
@@ -56,7 +56,7 @@ def main():
     for name, goal in NEW_GOALS.items():
         tests["new: " + name] = [goal] * (args.goals // 2)
 
-    print(f"Time on target (second half of each 5 s goal, {args.goals} tries per type):\n")
+    print(f"Time on target (second half of each 8 s goal, {args.goals} tries per type):\n")
     print(f"{'':22}" + "".join(f"{name:>16}" for name in brains))
     totals = {name: [] for name in brains}
     for test, goal_list in tests.items():

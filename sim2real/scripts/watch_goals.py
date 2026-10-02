@@ -9,7 +9,7 @@ Keys (click the viewer first):
     Left / Right   turn goal left / right (0.3 rad/s steps)
     A              approach: stop 30 cm from whatever is ahead
     S              stay still
-    Enter          auto: a random practice goal every 5 s
+    Enter          auto: a random practice goal every 8 s
     Backspace      new episode
 
 The panel shows the goal next to what the sensors measure, and whether
