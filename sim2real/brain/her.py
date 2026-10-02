@@ -29,15 +29,17 @@ class GoalReplayBuffer:
         self.episode[i] = episode
         self.size += 1
 
-    def sample(self, batch, relabel=0.5, max_ahead=50):
+    def sample(self, batch, as_goal, relabel=0.5, max_ahead=50):
+        """as_goal(achieved, mask) turns what was reached into a goal of the
+        same kind (see SensorGoals.hindsight_target)."""
         i = np.random.randint(0, self.size, batch)
-        target = self.target[i].copy()
+        target, mask = self.target[i].copy(), self.mask[i]
         # Hindsight: for some samples, use what was reached 1..max_ahead steps later.
         j = i + np.random.randint(1, max_ahead + 1, batch)
         swap = (np.random.random(batch) < relabel) & (j < self.size)
         swap[swap] &= self.episode[j[swap]] == self.episode[i[swap]]
-        target[swap] = self.achieved[j[swap]]
-        return i, target, self.mask[i]
+        target[swap] = as_goal(self.achieved[j[swap]], mask[swap])
+        return i, target, mask
 
     def tensors(self, i):
         return torch.as_tensor(self.obs[i]), torch.as_tensor(self.act[i]), \

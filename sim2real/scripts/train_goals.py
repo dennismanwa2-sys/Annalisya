@@ -87,7 +87,7 @@ def main():
 
     def learn():
         nonlocal reward_scale
-        i, target, mask = buffer.sample(BATCH)
+        i, target, mask = buffer.sample(BATCH, SensorGoals.hindsight_target)
         reward = SensorGoals.reward(buffer.achieved[i], target, mask)
         o, a, n = buffer.tensors(i)
         if args.curiosity > 0:
