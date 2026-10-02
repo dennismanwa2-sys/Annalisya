@@ -70,8 +70,17 @@ class SensorGoals:
     @staticmethod
     def reward(features, target, mask):
         """0 when on target, negative the further off it is, +1 bonus when every
-        masked feature is within tolerance."""
-        error = np.abs(features - target) / SCALE * mask
+        masked feature is within tolerance.
+
+        For distance goals only the distance counts along the way; "stopped" and
+        "level" just have to hold at the end (the bonus). Otherwise rolling toward
+        a far wall looks like a bad idea: it costs speed and tilt penalties long
+        before the laser can see the wall getting closer.
+        """
+        mask = np.asarray(mask)
+        along_the_way = mask.copy()
+        along_the_way[..., [0, 3]] *= 1 - mask[..., 2:3]
+        error = np.abs(features - target) / SCALE * along_the_way
         return -error.sum(-1) + SensorGoals.on_target(features, target, mask)
 
     @staticmethod
