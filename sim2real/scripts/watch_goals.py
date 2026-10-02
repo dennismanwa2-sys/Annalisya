@@ -7,7 +7,8 @@ Run from the sim2real folder (after training):
 Keys (click the viewer first):
     Up / Down      speed goal +/- 1 rad/s
     Left / Right   turn goal left / right (0.3 rad/s steps)
-    A              approach: stop 30 cm from whatever is ahead
+    A              approach: stop 30 cm from whatever is ahead (point it at
+                   something first, e.g. roll toward a wall)
     S              stay still
     Enter          auto: a random practice goal every 8 s
     Backspace      new episode
@@ -94,7 +95,8 @@ def main():
                 if next_step > time.time():
                     break
                 if goal["auto"] and t_goal % round(GOAL_SECONDS / control_dt) == 0:
-                    _, goal["target"][:], goal["mask"][:] = sample_goal(robot.np_random)
+                    _, goal["target"][:], goal["mask"][:] = sample_goal(
+                        robot.np_random, goals.features(obs))
                 obs, _, _, truncated, _ = env.step(act(obs, goal["target"], goal["mask"]))
                 next_step += control_dt
                 t_goal += 1

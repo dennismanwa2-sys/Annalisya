@@ -117,8 +117,21 @@ class SensorGoals:
         return np.concatenate([obs, np.asarray(target) / SCALE, mask], axis=-1).astype(np.float32)
 
 
-def sample_goal(rng, types=tuple(GOAL_TYPES)):
-    name = types[rng.integers(len(types))]
+def sees_something(features):
+    """A level laser reads something within range: there's a wall or object ahead."""
+    return abs(features[3]) <= TRUST_LASER_TILT and features[2] < LASER_MAX - 0.05
+
+
+def sample_goal(rng, features=None):
+    """A random practice goal. 'approach' means "stop X cm from what's in front of
+    you", so it's only given when something is in front (then half the time, so
+    it gets plenty of practice). Finding something to approach is a different
+    skill (searching)."""
+    others = [name for name in GOAL_TYPES if name != "approach"]
+    if features is not None and sees_something(features) and rng.random() < 0.5:
+        name = "approach"
+    else:
+        name = others[rng.integers(len(others))]
     target, mask = GOAL_TYPES[name](rng)
     return name, np.array(target, np.float32), np.array(mask, np.float32)
 

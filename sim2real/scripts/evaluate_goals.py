@@ -6,7 +6,9 @@ Run from the sim2real folder (after training):
 
 Each brain gets the same goals in the same worlds, starting from rest. A goal
 lasts 8 s; the score is how much of the second half it spent on target.
-"New goals" are values it never practiced (outside the training ranges).
+Approach goals ("stop X cm from what's in front") are given once something is
+in front: first the brain is told to roll forward until its laser sees a wall
+or object. "New goals" are values it never practiced (outside training ranges).
 """
 
 import argparse
@@ -14,9 +16,10 @@ from pathlib import Path
 
 import numpy as np
 
-from tasks.sensor_goals import GOAL_SECONDS, GOAL_TYPES, SensorGoals, load_goal_brain
+from tasks.sensor_goals import (GOAL_SECONDS, GOAL_TYPES, SensorGoals, load_goal_brain,
+                                sees_something)
 
-# Never practiced: faster than 8 rad/s, a sharper turn, approach from farther away.
+# Never practiced: faster than 8 rad/s, a sharper turn, stopping farther away.
 NEW_GOALS = {
     "speed 10 rad/s": ([10, 0, 0, 0], [1, 0, 0, 0]),
     "speed -10 rad/s": ([-10, 0, 0, 0], [1, 0, 0, 0]),
@@ -28,6 +31,12 @@ NEW_GOALS = {
 def run_goal(env, goals, act, seed, target, mask):
     target, mask = np.array(target, np.float32), np.array(mask, np.float32)
     obs, _ = env.reset(seed=seed)
+    if mask[2]:  # approach: first roll forward until something is in front
+        roll = (np.array([3, 0, 0, 0], np.float32), np.array([1, 0, 0, 0], np.float32))
+        for _ in range(400):
+            if sees_something(goals.features(obs)):
+                break
+            obs, *_ = env.step(act(obs, *roll))
     steps = round(GOAL_SECONDS / 0.02)
     hits = []
     for t in range(steps):

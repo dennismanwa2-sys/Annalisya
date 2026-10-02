@@ -7,7 +7,7 @@ Run from the sim2real folder:
     python -m scripts.train_goals --resume            # continue (same options!)
 
 Every 8 s the ball gets a new practice goal ("roll at 4 rad/s", "turn left",
-"stop 30 cm from the wall", ...). Hindsight relabeling turns misses into
+"stop 30 cm from what's in front", ...). Hindsight relabeling turns misses into
 lessons; the optional curiosity bonus keeps it exploring.
 
 Saves to runs/goals[_curious]/: brain.pt, config.json and progress.csv.
@@ -107,7 +107,7 @@ def main():
     goal_steps = round(GOAL_SECONDS / 0.02)
 
     obs, _ = env.reset(seed=args.seed)
-    name, target, mask = sample_goal(env.np_random)
+    name, target, mask = sample_goal(env.np_random, goals.features(obs))
     t_goal, hits = 0, []
     t0, s0 = time.time(), step
 
@@ -128,7 +128,7 @@ def main():
             if truncated:
                 obs, _ = env.reset()
                 episode += 1
-            name, target, mask = sample_goal(env.np_random)
+            name, target, mask = sample_goal(env.np_random, goals.features(obs))
             t_goal, hits = 0, []
 
         if step >= LEARNING_STARTS:
