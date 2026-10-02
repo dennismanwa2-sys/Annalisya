@@ -28,7 +28,7 @@ from tasks.sensor_goals import GOAL_SECONDS, SensorGoals, load_goal_brain, sampl
 KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT = 265, 264, 263, 262
 KEY_ENTER, KEY_BACKSPACE, KEY_A, KEY_S = 257, 259, 65, 83
 
-goal = {"target": np.zeros(3, np.float32), "mask": np.array([1, 1, 0], np.float32),
+goal = {"target": np.zeros(4, np.float32), "mask": np.array([1, 1, 0, 0], np.float32),
         "auto": True, "reset": False}
 
 
@@ -38,18 +38,18 @@ def on_key(key):
         goal["auto"] = False
     if key in (KEY_UP, KEY_DOWN):
         if m[2]:  # leaving an approach goal
-            t[:], m[:] = 0, (0, 0, 0)
+            t[:], m[:] = 0, 0
         t[0] = np.clip(t[0] + (1 if key == KEY_UP else -1), -8, 8)
         m[0] = 1
     elif key in (KEY_LEFT, KEY_RIGHT):
         if m[2]:
-            t[:], m[:] = 0, (0, 0, 0)
+            t[:], m[:] = 0, 0
         t[1] = np.clip(round(t[1] + (0.3 if key == KEY_LEFT else -0.3), 1), -1.2, 1.2)
         m[1] = 1
     elif key == KEY_A:
-        t[:], m[:] = (0, 0, 0.3), (1, 0, 1)
+        t[:], m[:] = (0, 0, 0.3, 0), (1, 0, 1, 1)
     elif key == KEY_S:
-        t[:], m[:] = 0, (1, 1, 0)
+        t[:], m[:] = 0, (1, 1, 0, 0)
     elif key == KEY_ENTER:
         goal["auto"] = True
     elif key == KEY_BACKSPACE:
@@ -107,10 +107,11 @@ def main():
             f = goals.features(obs)
             hit = SensorGoals.on_target(f, goal["target"], goal["mask"])
             viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                              "goal\n\nspeed\nturn\nahead\n\non target",
+                              "goal\n\nspeed\nturn\nahead\ntilt\n\non target",
                               f"{'(auto) ' if goal['auto'] else ''}"
                               f"{describe(goal['target'], goal['mask'])}\n\n"
-                              f"{f[0]:+.1f} rad/s\n{f[1]:+.2f} rad/s\n{f[2]:.2f} m\n\n"
+                              f"{f[0]:+.1f} rad/s\n{f[1]:+.2f} rad/s\n{f[2]:.2f} m\n"
+                              f"{np.degrees(f[3]):+.0f} deg\n\n"
                               f"{'YES' if hit else 'no'}"))
             viewer.sync()
             time.sleep(max(0.0, next_step - time.time()))

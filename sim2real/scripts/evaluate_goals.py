@@ -16,12 +16,12 @@ import numpy as np
 
 from tasks.sensor_goals import GOAL_SECONDS, GOAL_TYPES, SensorGoals, load_goal_brain
 
-# Never practiced: faster than 8 rad/s, sharper turns, approach closer/farther.
+# Never practiced: faster than 8 rad/s, a sharper turn, approach from farther away.
 NEW_GOALS = {
-    "speed 10 rad/s": ([10, 0, 0], [1, 0, 0]),
-    "speed -10 rad/s": ([-10, 0, 0], [1, 0, 0]),
-    "turn left 1.4": ([0, 1.4, 0], [0, 1, 0]),
-    "approach 1.0 m": ([0, 0, 1.0], [1, 0, 1]),
+    "speed 10 rad/s": ([10, 0, 0, 0], [1, 0, 0, 0]),
+    "speed -10 rad/s": ([-10, 0, 0, 0], [1, 0, 0, 0]),
+    "turn left 1.4": ([0, 1.4, 0, 0], [0, 1, 0, 0]),
+    "approach 0.8 m": ([0, 0, 0.8, 0], [1, 0, 1, 1]),
 }
 
 

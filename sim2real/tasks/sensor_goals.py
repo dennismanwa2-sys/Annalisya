@@ -6,10 +6,15 @@ knows. These goals only use numbers the real robot measures itself:
     speed     how fast the drive motor turns (encoder), rad/s
     turn      how fast the ball turns left/right (gyro, around "up"), rad/s
     distance  how far away whatever is straight ahead is (laser), m
+    tilt      how far the laser points down (+) or up (-), from the IMU's
+              gravity reading, rad
 
 A goal = a target for some of these, plus a mask saying which ones count.
 "Roll at 4 rad/s" masks only speed; "stop 30 cm from what's ahead" masks
-distance and speed (target speed 0).
+distance, speed (0) and tilt (0). Why tilt: the laser rides on the swinging
+pendulum, so a tilted laser sees the floor. Without the tilt condition the
+brain learned to rock in place and aim the laser at the floor instead of
+rolling to the wall.
 
 Rewards are computed from observations, never from privileged info, so the
 same reward can be checked on the real robot.
@@ -17,20 +22,21 @@ same reward can be checked on the real robot.
 
 import numpy as np
 
-FEATURES = ("speed", "turn", "distance")
-SCALE = np.array([8.0, 1.5, 1.2])     # typical size of each feature (for inputs/reward)
-TOLERANCE = np.array([1.0, 0.3, 0.08])  # "close enough" counts as on target
+FEATURES = ("speed", "turn", "distance", "tilt")
+SCALE = np.array([8.0, 1.5, 1.2, 0.3])        # typical size of each feature
+TOLERANCE = np.array([1.0, 0.3, 0.08, 0.07])  # "close enough" counts as on target
 GOAL_SECONDS = 8.0     # each goal lasts this long (approach needs time to reach a wall)
 EPISODE_SECONDS = 24.0  # 3 goals per episode
 
 # name: function(rng) -> (target, mask)
 GOAL_TYPES = {
-    "speed": lambda rng: ([rng.uniform(-8, 8), 0, 0], [1, 0, 0]),
-    "turn": lambda rng: ([0, rng.uniform(-1.2, 1.2), 0], [0, 1, 0]),
+    "speed": lambda rng: ([rng.uniform(-8, 8), 0, 0, 0], [1, 0, 0, 0]),
+    "turn": lambda rng: ([0, rng.uniform(-1.2, 1.2), 0, 0], [0, 1, 0, 0]),
     "speed+turn": lambda rng: ([rng.uniform(2, 5) * rng.choice([-1, 1]),
-                                rng.uniform(-1.0, 1.0), 0], [1, 1, 0]),
-    "approach": lambda rng: ([0, 0, rng.uniform(0.15, 0.8)], [1, 0, 1]),
-    "still": lambda rng: ([0, 0, 0], [1, 1, 0]),
+                                rng.uniform(-1.0, 1.0), 0, 0], [1, 1, 0, 0]),
+    # 15-60 cm: a laser within the tilt tolerance can't reach the floor that close
+    "approach": lambda rng: ([0, 0, rng.uniform(0.15, 0.6), 0], [1, 0, 1, 1]),
+    "still": lambda rng: ([0, 0, 0, 0], [1, 1, 0, 0]),
 }
 
 
@@ -47,7 +53,7 @@ class SensorGoals:
         self.distance = obs_names.index("distance")
 
     def features(self, obs):
-        """[speed, turn, distance] in real units. Speed and turn are averaged over
+        """[speed, turn, distance, tilt] in real units. Speed and turn are averaged over
         the remembered frames (the gyro wobbles with the pendulum); distance is
         the newest reading."""
         obs = np.asarray(obs)
@@ -58,7 +64,8 @@ class SensorGoals:
         up = up / (np.linalg.norm(up, axis=-1, keepdims=True) + 1e-9)
         turn = (gyro * up).sum(-1).mean(-1)                  # rotation around "up"
         distance = stacked[..., -1, self.distance] * 1.2     # undo the /1.2 normalization
-        return np.stack([speed, turn, distance], axis=-1)
+        tilt = np.arcsin(np.clip(-up[..., -1, 0], -1, 1))    # laser axis is the IMU's x
+        return np.stack([speed, turn, distance, tilt], axis=-1)
 
     @staticmethod
     def reward(features, target, mask):
@@ -96,7 +103,7 @@ def load_goal_brain(run_dir, **env_overrides):
     config = json.loads((run_dir / "config.json").read_text())
     settings = {k: config[k] for k in ("stage", "memory", "randomize")} | env_overrides
     env, goals = make_goal_env(**settings)
-    actor = Actor(env.observation_space.shape[0] + 6, env.action_space.shape[0])
+    actor = Actor(env.observation_space.shape[0] + 2 * len(FEATURES), env.action_space.shape[0])
     actor.load_state_dict(torch.load(run_dir / "brain.pt", weights_only=False)["actor"])
 
     def act(obs, target, mask):

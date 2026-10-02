@@ -12,7 +12,7 @@ import torch
 
 
 class GoalReplayBuffer:
-    def __init__(self, obs_dim, act_dim, capacity, n_features=3):
+    def __init__(self, obs_dim, act_dim, capacity, n_features):
         self.obs = np.zeros((capacity, obs_dim), np.float32)
         self.act = np.zeros((capacity, act_dim), np.float32)
         self.next_obs = np.zeros((capacity, obs_dim), np.float32)

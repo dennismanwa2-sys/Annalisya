@@ -26,7 +26,8 @@ import torch
 from brain.her import GoalReplayBuffer
 from brain.sac import SAC
 from brain.world_model import WorldModelEnsemble
-from tasks.sensor_goals import GOAL_SECONDS, GOAL_TYPES, SensorGoals, make_goal_env, sample_goal
+from tasks.sensor_goals import (FEATURES, GOAL_SECONDS, GOAL_TYPES, SensorGoals,
+                                make_goal_env, sample_goal)
 
 LEARNING_STARTS = 5_000
 BATCH = 256
@@ -60,9 +61,9 @@ def main():
     obs_dim, act_dim = env.observation_space.shape[0], env.action_space.shape[0]
     frame = obs_dim // args.memory
     n_sensors = len(env.unwrapped.body.channels)
-    sac = SAC(obs_dim + 6, act_dim)  # + goal: 3 targets and 3 mask flags
+    sac = SAC(obs_dim + 2 * len(FEATURES), act_dim)  # + goal: targets and mask flags
     world_model = WorldModelEnsemble(obs_dim, act_dim, n_sensors)
-    buffer = GoalReplayBuffer(obs_dim, act_dim, args.steps)
+    buffer = GoalReplayBuffer(obs_dim, act_dim, args.steps, len(FEATURES))
     reward_scale = 1.0
     step, episode = 0, 0
 
