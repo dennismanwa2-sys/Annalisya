@@ -93,15 +93,18 @@ class SensorGoals:
     @staticmethod
     def hindsight_target(achieved, mask):
         """The goal that `achieved` would have satisfied, in the same form as real
-        goals. Distance goals always mean "stopped and level", so those stay 0,
-        and a tilted laser's reading doesn't count as a distance."""
+        goals, and whether it's usable. Distance goals always mean "stopped and
+        level", so those stay 0. They're only usable when a level laser actually
+        saw something: "nothing ahead" is satisfied by standing still anywhere,
+        and learning that taught the brain to stand still for every approach."""
         target = np.array(achieved, dtype=np.float32)
         is_distance = np.asarray(mask)[..., 2] > 0
         tilted = np.abs(target[..., 3]) > TRUST_LASER_TILT
         target[..., 2] = np.where(tilted, LASER_MAX, target[..., 2])
         target[..., 0] = np.where(is_distance, 0.0, target[..., 0])
         target[..., 3] = np.where(is_distance, 0.0, target[..., 3])
-        return target
+        usable = ~is_distance | (target[..., 2] < LASER_MAX - 0.05)
+        return target, usable
 
     @staticmethod
     def on_target(features, target, mask):
