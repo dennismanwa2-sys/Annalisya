@@ -138,8 +138,11 @@ class PendulumBall(Body):
           <geom name="bob" type="box" pos="0 0 {-l}" size="{bx} {by} {bz}"
                 rgba=".95 .6 .1 1" contype="0" conaffinity="0" group="{INTERNAL_GROUP}"/>
           <site name="imu" pos="0 0 {-l + bz}" size="0.005"/>
-          <!-- Distance sensor on the front of the bob, looking forward (+x). -->
-          <site name="rangefinder" pos="{bx + 0.001} 0 {-l}" size="0.004" rgba="1 0 0 1"/>
+          <!-- Distance sensor at axle height (the ball's center), looking forward (+x).
+               Mounted this high so a slightly tilted pendulum doesn't make it see
+               the floor: at 9 cm, 6 degrees of tilt only reaches the floor ~85 cm
+               ahead (at 4 cm, low on the bob, it was ~40 cm). -->
+          <site name="rangefinder" pos="{bx + 0.001} 0 0" size="0.004" rgba="1 0 0 1"/>
         </body>
       </body>
     </body>"""
