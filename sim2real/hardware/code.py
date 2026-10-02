@@ -1,0 +1,236 @@
+"""Sensor bring-up for the pendulum ball (CircuitPython on the Feather ESP32-S3).
+
+Copy this file to the CIRCUITPY drive as code.py, then use the menu in
+Thonny's Shell:
+  1  I2C scan         which chips answer on the cable chain
+  2  live view        all sensor values, 5 times a second (Ctrl+C to stop)
+  3  sit still        10 s on the desk: noise and bias of every channel
+  4  tilt             a few poses: which way each axis points
+  5  distance         the laser at distances you measured with a ruler
+  6  through plastic  the laser looking through the shell
+  7  speed            how long each sensor takes to read
+
+Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib.
+"""
+
+import math
+import time
+
+import board
+import busio
+
+G = 9.80665
+IMU_NAMES = ("gravity_x", "gravity_y", "gravity_z", "gyro_x", "gyro_y", "gyro_z",
+             "accel_x", "accel_y", "accel_z")
+KNOWN_CHIPS = {
+    0x29: "VL53L0X distance laser",
+    0x4A: "BNO085 motion sensor",
+    0x4B: "BNO085 motion sensor (other address)",
+    0x36: "battery monitor (built into the Feather)",
+    0x0B: "battery monitor (built into the Feather)",
+}
+
+i2c = busio.I2C(board.SCL, board.SDA, frequency=400_000)
+sensors = {}
+
+
+# ---------- starting and reading the sensors ----------
+
+def imu():
+    if "imu" not in sensors:
+        from adafruit_bno08x import (BNO_REPORT_ACCELEROMETER, BNO_REPORT_GRAVITY,
+                                     BNO_REPORT_GYROSCOPE)
+        from adafruit_bno08x.i2c import BNO08X_I2C
+        for attempt in range(3):
+            try:
+                chip = BNO08X_I2C(i2c)
+                for report in (BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE,
+                               BNO_REPORT_ACCELEROMETER):
+                    chip.enable_feature(report)
+                time.sleep(0.5)  # let the first readings arrive
+                sensors["imu"] = chip
+                break
+            except Exception as error:
+                print("  BNO085 didn't start (", error, ") - retrying")
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("BNO085 not responding: check the cables, then run 1 (scan)")
+    return sensors["imu"]
+
+
+def laser():
+    if "laser" not in sensors:
+        import adafruit_vl53l0x
+        sensors["laser"] = adafruit_vl53l0x.VL53L0X(i2c)
+    return sensors["laser"]
+
+
+def read_imu():
+    """9 numbers, same order and units as the simulation: gravity in g,
+    gyro in rad/s, acceleration in m/s^2."""
+    chip = imu()
+    gx, gy, gz = chip.gravity
+    wx, wy, wz = chip.gyro
+    ax, ay, az = chip.acceleration
+    return [gx / G, gy / G, gz / G, wx, wy, wz, ax, ay, az]
+
+
+def read_distance():
+    """Meters, or None when nothing is in range (the chip reports ~8.19 m)."""
+    mm = laser().range
+    return None if mm >= 8000 else mm / 1000
+
+
+def collect(seconds, read, period=0.01):
+    """Read every `period` seconds (100 times a second by default; reading
+    faster would just repeat the sensor's last value). Returns the rows and
+    how many reads failed (the BNO085 occasionally drops a packet)."""
+    rows, failed = [], 0
+    next_read = time.monotonic()
+    end = next_read + seconds
+    while next_read < end:
+        while time.monotonic() < next_read:
+            pass
+        next_read += period
+        try:
+            rows.append(read())
+        except Exception:
+            failed += 1
+    return rows, failed
+
+
+# ---------- printing results ----------
+
+def stats(values):
+    values = [v for v in values if v is not None]
+    if not values:
+        return None
+    mean = sum(values) / len(values)
+    std = math.sqrt(sum((v - mean) ** 2 for v in values) / len(values))
+    return mean, std, min(values), max(values), len(values)
+
+
+def print_table(rows, names, seconds, failed):
+    print(f"  {len(rows)} readings in {seconds} s ({len(rows) / seconds:.0f} per second),"
+          f" {failed} failed")
+    print(f"  {'channel':11}{'mean':>10}{'std':>10}{'min':>10}{'max':>10}")
+    for i, name in enumerate(names):
+        s = stats([row[i] for row in rows])
+        if s is None:
+            print(f"  {name:11}  nothing in range")
+        else:
+            print(f"  {name:11}{s[0]:10.4f}{s[1]:10.4f}{s[2]:10.4f}{s[3]:10.4f}")
+
+
+def ask(prompt):
+    return input("  " + prompt + " ").strip()
+
+
+# ---------- the menu items ----------
+
+def scan():
+    while not i2c.try_lock():
+        pass
+    try:
+        found = i2c.scan()
+    finally:
+        i2c.unlock()
+    if not found:
+        print("  Nothing found. Check the STEMMA QT cables are pushed all the way in.")
+    for address in found:
+        print(f"  0x{address:02X}  {KNOWN_CHIPS.get(address, 'unknown chip')}")
+
+
+def live():
+    print("  Ctrl+C to stop.")
+    try:
+        while True:
+            try:
+                values = read_imu()
+                distance = read_distance()
+            except Exception:
+                continue  # a dropped packet: just try again
+            print("  grav " + " ".join(f"{v:6.2f}" for v in values[0:3])
+                  + " | gyro " + " ".join(f"{v:6.2f}" for v in values[3:6])
+                  + " | accel " + " ".join(f"{v:6.2f}" for v in values[6:9])
+                  + " | dist " + ("  none" if distance is None else f"{distance:5.3f}"))
+            time.sleep(0.2)
+    except KeyboardInterrupt:
+        print()
+
+
+def sit_still():
+    ask("Put the BNO085 flat on the desk, chip side up, hands off. Enter to start.")
+    print("  Measuring for 10 s - don't touch the desk...")
+    rows, failed = collect(10, read_imu)
+    print_table(rows, IMU_NAMES, 10, failed)
+
+
+def tilt():
+    poses = (
+        "flat, chip side up",
+        "propped up ~30 degrees on one side (note which edge is up)",
+        "standing on a long edge",
+        "standing on a short edge",
+        "upside down",
+    )
+    for pose in poses:
+        ask(f"Hold it {pose}, steady. Enter to measure.")
+        rows, failed = collect(2, read_imu)
+        print_table(rows, IMU_NAMES, 2, failed)
+    ask("Flat again. Press Enter, then slowly turn it LEFT (counter-clockwise seen from above).")
+    rows, failed = collect(2, read_imu)
+    print_table(rows, IMU_NAMES, 2, failed)
+
+
+def distances(what):
+    print(f"  {what}")
+    print("  For each test, type a label (e.g. '30cm' or 'ball vent 60cm'). Empty = done.")
+    while True:
+        label = ask("Label:")
+        if not label:
+            break
+        rows, failed = collect(3, lambda: [read_distance()])
+        print(f"  [{label}]")
+        print_table(rows, ("distance",), 3, failed)
+
+
+def speed():
+    imu()
+    laser()
+    for name, read, count in (("BNO085", read_imu, 100), ("VL53L0X", read_distance, 30)):
+        failed = 0
+        start = time.monotonic()
+        for _ in range(count):
+            try:
+                read()
+            except Exception:
+                failed += 1
+        ms = (time.monotonic() - start) / count * 1000
+        print(f"  {name}: {ms:.1f} ms per reading ({1000 / max(ms, 0.01):.0f} per second),"
+              f" {failed} of {count} failed")
+    print("  (The brain needs a full set of readings every 20 ms.)")
+
+
+MENU = (
+    ("I2C scan", scan),
+    ("live view", live),
+    ("sit still", sit_still),
+    ("tilt", tilt),
+    ("distance", lambda: distances(
+        "Point the laser at a wall. Measure the distance with a ruler from the laser chip.")),
+    ("through plastic", lambda: distances(
+        "Hold the plastic ~5 cm in front of the laser (like inside the ball), then a wall behind.")),
+    ("speed", speed),
+)
+
+while True:
+    print("\n=== Ball sensor tests ===")
+    for number, (name, _) in enumerate(MENU, 1):
+        print(f"  {number}  {name}")
+    choice = ask("Pick a number:")
+    if choice.isdigit() and 1 <= int(choice) <= len(MENU):
+        try:
+            MENU[int(choice) - 1][1]()
+        except Exception as error:
+            print("  Error:", error)
