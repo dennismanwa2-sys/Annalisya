@@ -1,0 +1,78 @@
+"""Phase 6: how well do the goal brains carry out orders?
+
+Run from the sim2real folder (after training):
+    python -m scripts.evaluate_goals
+    python -m scripts.evaluate_goals --runs goals goals_curious
+
+Each brain gets the same goals in the same worlds, starting from rest. A goal
+lasts 5 s; the score is how much of the second half it spent on target.
+"New goals" are values it never practiced (outside the training ranges).
+"""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+from tasks.sensor_goals import GOAL_SECONDS, GOAL_TYPES, SensorGoals, load_goal_brain
+
+# Never practiced: faster than 8 rad/s, sharper turns, approach closer/farther.
+NEW_GOALS = {
+    "speed 10 rad/s": ([10, 0, 0], [1, 0, 0]),
+    "speed -10 rad/s": ([-10, 0, 0], [1, 0, 0]),
+    "turn left 1.4": ([0, 1.4, 0], [0, 1, 0]),
+    "approach 1.0 m": ([0, 0, 1.0], [1, 0, 1]),
+}
+
+
+def run_goal(env, goals, act, seed, target, mask):
+    target, mask = np.array(target, np.float32), np.array(mask, np.float32)
+    obs, _ = env.reset(seed=seed)
+    steps = round(GOAL_SECONDS / 0.02)
+    hits = []
+    for t in range(steps):
+        obs, *_ = env.step(act(obs, target, mask))
+        if t >= steps // 2:
+            hits.append(SensorGoals.on_target(goals.features(obs), target, mask))
+    return np.mean(hits)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", nargs="+",
+                        default=[p.name for p in sorted(Path("runs").glob("goals*"))
+                                 if (p / "brain.pt").exists()])
+    parser.add_argument("--goals", type=int, default=20, help="tries per goal type")
+    args = parser.parse_args()
+
+    brains = {name: load_goal_brain(f"runs/{name}") for name in args.runs}
+    env, goals, _ = next(iter(brains.values()))
+    brains["random"] = (env, goals, lambda obs, target, mask: env.action_space.sample())
+
+    tests = {}
+    rng = np.random.default_rng(123)
+    for name, make in GOAL_TYPES.items():
+        tests[name] = [make(rng) for _ in range(args.goals)]
+    for name, goal in NEW_GOALS.items():
+        tests["new: " + name] = [goal] * (args.goals // 2)
+
+    print(f"Time on target (second half of each 5 s goal, {args.goals} tries per type):\n")
+    print(f"{'':22}" + "".join(f"{name:>16}" for name in brains))
+    totals = {name: [] for name in brains}
+    for test, goal_list in tests.items():
+        row = f"{test:22}"
+        for name, (env, goals, act) in brains.items():
+            score = np.mean([run_goal(env, goals, act, 1000 + i, *goal)
+                             for i, goal in enumerate(goal_list)])
+            totals[name].append(score)
+            row += f"{score:>16.0%}"
+        print(row, flush=True)
+    n = len(GOAL_TYPES)
+    print(f"\n{'average, practiced':22}" + "".join(f"{np.mean(t[:n]):>16.0%}"
+                                                 for t in totals.values()))
+    print(f"{'average, new goals':22}" + "".join(f"{np.mean(t[n:]):>16.0%}"
+                                                 for t in totals.values()))
+
+
+if __name__ == "__main__":
+    main()

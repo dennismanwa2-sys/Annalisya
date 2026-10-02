@@ -1,0 +1,114 @@
+"""Task: reach goals stated in the robot's own senses (Phase 6).
+
+The go-to task needed the ball's true position, which the real ball never
+knows. These goals only use numbers the real robot measures itself:
+
+    speed     how fast the drive motor turns (encoder), rad/s
+    turn      how fast the ball turns left/right (gyro, around "up"), rad/s
+    distance  how far away whatever is straight ahead is (laser), m
+
+A goal = a target for some of these, plus a mask saying which ones count.
+"Roll at 4 rad/s" masks only speed; "stop 30 cm from what's ahead" masks
+distance and speed (target speed 0).
+
+Rewards are computed from observations, never from privileged info, so the
+same reward can be checked on the real robot.
+"""
+
+import numpy as np
+
+FEATURES = ("speed", "turn", "distance")
+SCALE = np.array([8.0, 1.5, 1.2])     # typical size of each feature (for inputs/reward)
+TOLERANCE = np.array([1.0, 0.3, 0.08])  # "close enough" counts as on target
+GOAL_SECONDS = 5.0                       # each goal lasts this long, then a new one
+
+# name: function(rng) -> (target, mask)
+GOAL_TYPES = {
+    "speed": lambda rng: ([rng.uniform(-8, 8), 0, 0], [1, 0, 0]),
+    "turn": lambda rng: ([0, rng.uniform(-1.2, 1.2), 0], [0, 1, 0]),
+    "speed+turn": lambda rng: ([rng.uniform(2, 5) * rng.choice([-1, 1]),
+                                rng.uniform(-1.0, 1.0), 0], [1, 1, 0]),
+    "approach": lambda rng: ([0, 0, rng.uniform(0.15, 0.8)], [1, 0, 1]),
+    "still": lambda rng: ([0, 0, 0], [1, 1, 0]),
+}
+
+
+class SensorGoals:
+    """Turns (stacked) observations into goal features, scores them, and builds
+    the brain's input. Works on single observations or batches."""
+
+    def __init__(self, obs_names, frames=1):
+        self.frame = len(obs_names)
+        self.frames = frames
+        self.speed = obs_names.index("drive_speed")
+        self.gyro = [obs_names.index(f"gyro_{axis}") for axis in "xyz"]
+        self.gravity = [obs_names.index(f"gravity_{axis}") for axis in "xyz"]
+        self.distance = obs_names.index("distance")
+
+    def features(self, obs):
+        """[speed, turn, distance] in real units. Speed and turn are averaged over
+        the remembered frames (the gyro wobbles with the pendulum); distance is
+        the newest reading."""
+        obs = np.asarray(obs)
+        stacked = obs.reshape(*obs.shape[:-1], self.frames, self.frame)
+        speed = stacked[..., self.speed].mean(-1) * 15.0      # undo the /15 normalization
+        gyro = stacked[..., self.gyro] * 5.0                 # rad/s
+        up = -stacked[..., self.gravity]                     # gravity points down
+        up = up / (np.linalg.norm(up, axis=-1, keepdims=True) + 1e-9)
+        turn = (gyro * up).sum(-1).mean(-1)                  # rotation around "up"
+        distance = stacked[..., -1, self.distance] * 1.2     # undo the /1.2 normalization
+        return np.stack([speed, turn, distance], axis=-1)
+
+    @staticmethod
+    def reward(features, target, mask):
+        """0 when on target, negative the further off it is, +1 bonus when every
+        masked feature is within tolerance."""
+        error = np.abs(features - target) / SCALE * mask
+        return -error.sum(-1) + SensorGoals.on_target(features, target, mask)
+
+    @staticmethod
+    def on_target(features, target, mask):
+        close = (np.abs(features - target) <= TOLERANCE) | (np.asarray(mask) == 0)
+        return close.all(-1).astype(np.float32)
+
+    @staticmethod
+    def brain_input(obs, target, mask):
+        """What the brain sees: its observations plus the goal."""
+        return np.concatenate([obs, np.asarray(target) / SCALE, mask], axis=-1).astype(np.float32)
+
+
+def sample_goal(rng, types=tuple(GOAL_TYPES)):
+    name = types[rng.integers(len(types))]
+    target, mask = GOAL_TYPES[name](rng)
+    return name, np.array(target, np.float32), np.array(mask, np.float32)
+
+
+def load_goal_brain(run_dir, **env_overrides):
+    """A trained goal brain and the environment it was trained in."""
+    import json
+    from pathlib import Path
+
+    import torch
+
+    from brain.sac import Actor
+    run_dir = Path(run_dir)
+    config = json.loads((run_dir / "config.json").read_text())
+    settings = {k: config[k] for k in ("stage", "memory", "randomize")} | env_overrides
+    env, goals = make_goal_env(**settings)
+    actor = Actor(env.observation_space.shape[0] + 6, env.action_space.shape[0])
+    actor.load_state_dict(torch.load(run_dir / "brain.pt", weights_only=False)["actor"])
+
+    def act(obs, target, mask):
+        with torch.no_grad():
+            x = torch.as_tensor(SensorGoals.brain_input(obs, target, mask))[None]
+            return actor(x, deterministic=True)[0][0].numpy()
+    return env, goals, act
+
+
+def make_goal_env(stage=3, memory=4, randomize=True):
+    """Ball in a curriculum world (walls, so 'approach' goals are possible),
+    with domain randomization and short-term memory from Phase 5B."""
+    from envs.memory import FrameStack
+    from envs.robot_env import make_ball_env
+    env = make_ball_env(stage=stage, randomize=randomize)
+    return (FrameStack(env, memory) if memory > 1 else env), SensorGoals(env.obs_names, memory)
