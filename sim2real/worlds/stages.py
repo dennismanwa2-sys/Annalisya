@@ -68,6 +68,10 @@ class StageWorld:
     spin_friction: float = 0.005     # resists spinning in place
     roll_friction: float = 0.001     # m, rolling resistance
     timestep: float = 0.002          # s (500 Hz physics)
+    # Start the robot at a random spot instead of the center (stages 2+). Puts it
+    # near walls and objects more often, which goals like "stop 30 cm from what's
+    # in front" need.
+    random_start: bool = False
 
     def build(self, body: Body) -> mujoco.MjModel:
         parts = body.xml()
@@ -127,6 +131,16 @@ class StageWorld:
 """
         return mujoco.MjModel.from_xml_string(xml)
 
+    @staticmethod
+    def _robot_qpos(model) -> int:
+        """Where the robot's free joint (its position) starts in qpos: the free
+        joint that doesn't belong to one of the world's objects."""
+        for j in range(model.njnt):
+            if (model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE
+                    and model.body(model.jnt_bodyid[j]).name not in OBJECTS):
+                return model.jnt_qposadr[j]
+        raise ValueError("no free-moving robot in the model")
+
     def sample_physics(self, rng: np.random.Generator) -> dict:
         """A random floor, from slippery to grippy, smooth to rug-like."""
         return {"floor_grip": rng.uniform(0.4, 1.2), "rolling_resistance": rng.uniform(0.5, 3.0)}
@@ -137,10 +151,20 @@ class StageWorld:
             self.roll_friction * physics.get("rolling_resistance", 1.0)]
 
     def on_reset(self, model, data, rng: np.random.Generator) -> None:
-        """Scatter the objects to new random spots, away from the ball and ramps."""
+        """Scatter the objects to new random spots, away from the ball and ramps
+        (and with random_start, put the robot somewhere random first)."""
+        start = (0.0, 0.0)
+        if self.random_start and self.stage >= 2:
+            start = tuple(rng.uniform(-HALF + 0.4, HALF - 0.4, size=2))
+            if self.stage >= 4:  # not on a ramp or under one
+                while any(np.hypot(start[0] - x - 0.3 * math.cos(math.radians(h)),
+                                   start[1] - y - 0.3 * math.sin(math.radians(h))) < 0.6
+                          for x, y, h, _ in RAMPS):
+                    start = tuple(rng.uniform(-HALF + 0.4, HALF - 0.4, size=2))
+            data.qpos[self._robot_qpos(model):][:2] = start
         if self.stage < 3:
             return
-        keep_clear = [(0.0, 0.0)]  # the ball starts at the center
+        keep_clear = [start]
         if self.stage >= 4:
             keep_clear += [(x + 0.3 * math.cos(math.radians(h)), y + 0.3 * math.sin(math.radians(h)))
                            for x, y, h, _ in RAMPS]

@@ -124,11 +124,11 @@ def sees_something(features):
 
 def sample_goal(rng, features=None):
     """A random practice goal. 'approach' means "stop X cm from what's in front of
-    you", so it's only given when something is in front (then half the time, so
-    it gets plenty of practice). Finding something to approach is a different
+    you", so it's only given when something is in front (then 70% of the time,
+    so it gets plenty of practice). Finding something to approach is a different
     skill (searching)."""
     others = [name for name in GOAL_TYPES if name != "approach"]
-    if features is not None and sees_something(features) and rng.random() < 0.5:
+    if features is not None and sees_something(features) and rng.random() < 0.7:
         name = "approach"
     else:
         name = others[rng.integers(len(others))]
@@ -163,5 +163,6 @@ def make_goal_env(stage=3, memory=4, randomize=True):
     with domain randomization and short-term memory from Phase 5B."""
     from envs.memory import FrameStack
     from envs.robot_env import make_ball_env
-    env = make_ball_env(stage=stage, randomize=randomize, episode_seconds=EPISODE_SECONDS)
+    env = make_ball_env(stage=stage, randomize=randomize, episode_seconds=EPISODE_SECONDS,
+                        random_start=True)
     return (FrameStack(env, memory) if memory > 1 else env), SensorGoals(env.obs_names, memory)

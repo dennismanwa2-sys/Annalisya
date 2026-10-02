@@ -112,9 +112,10 @@ class RobotEnv(gym.Env):
         return {"privileged": self.body.privileged(self.model, self.data)}
 
 
-def make_ball_env(stage=1, **kwargs) -> RobotEnv:
+def make_ball_env(stage=1, random_start=False, **kwargs) -> RobotEnv:
     """The standard setup: the pendulum ball in a curriculum world (1 = flat floor)."""
     from bodies.pendulum_ball import PendulumBall
     from worlds.stages import StageWorld
     control_dt = kwargs.get("control_dt", 0.02)
-    return RobotEnv(PendulumBall(control_dt=control_dt), StageWorld(stage), **kwargs)
+    return RobotEnv(PendulumBall(control_dt=control_dt),
+                    StageWorld(stage, random_start=random_start), **kwargs)
