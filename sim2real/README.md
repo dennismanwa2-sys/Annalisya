@@ -25,6 +25,12 @@ scripts/train_go_to.py    Phase 3: train the go-to-target brain with SAC
 scripts/evaluate_go_to.py success rate vs. a random brain + path plot
 scripts/watch_go_to.py    watch the trained brain in the viewer
 scripts/evaluate_robustness.py  Phase 5B: go-to brains tested on extreme balls
+scripts/train_goals.py    Phase 6: goals stated in the robot's own senses (+ curiosity)
+scripts/evaluate_goals.py goal brains vs. random, incl. goals never practiced
+scripts/watch_goals.py    give a goal brain orders with the keyboard
+tasks/sensor_goals.py     speed / turn / distance-ahead / tilt goals and their rewards
+brain/her.py              replay memory with hindsight (misses become lessons)
+hardware/code.py          CircuitPython sensor bring-up + experiments (Feather ESP32-S3)
 scripts/train_curious.py  Phases 4-5A: curiosity through the curriculum
                           (--reward disagreement/none/random/error, --max-stage)
 scripts/evaluate_curious.py compare all curriculum runs: exploration, pushing, jerk
@@ -117,3 +123,32 @@ Reference (300k steps each, 30 targets per ball): both brains reached 100% of
 targets on every test ball, including balls beyond the training ranges; the
 tough brain was faster everywhere (2.4 s vs 3.0 s average on the extreme balls,
 3.0 s vs 3.5 s on "all bad") and smoother (jerk 0.17 vs 0.23).
+
+## Phase 6 — goals in the robot's own senses
+
+```powershell
+python -m scripts.train_goals                     # Brain G: goals only (~1.5-2 h)
+python -m scripts.train_goals --curiosity 0.2     # Brain GC: goals + curiosity
+python -m scripts.evaluate_goals
+python -m scripts.watch_goals                     # arrows / A / S / Enter
+```
+
+Goals use only what the real ball measures: drive speed (encoder), turn rate
+(gyro around "up"), distance ahead (laser) and tilt (IMU). Approach goals
+("stop X cm from what's in front") are only given when something is in front,
+and require being stopped and level: the laser rides on the pendulum, so a
+tilted laser sees the floor. That's also why the laser now sits at axle height.
+
+Reference (400k steps each, 20 goals per type, time on target):
+
+| goal | G | GC (curiosity 0.2) | random |
+|---|---|---|---|
+| speed | 92% | 85% | 10% |
+| turn | 84% | 93% | 20% |
+| speed + turn | 50% | 51% | 3% |
+| approach | 13% | 0% | 0% |
+| still | 100% | 99% | 12% |
+| never-practiced goals (avg of 4) | 46% | 36% | 2% |
+
+Known limit: approach is still unreliable. Curiosity helped turning but not
+approach, and didn't beat goals-only overall.
