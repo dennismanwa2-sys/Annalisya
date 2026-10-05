@@ -152,3 +152,15 @@ Reference (400k steps each, 20 goals per type, time on target):
 
 Known limit: approach is still unreliable. Curiosity helped turning but not
 approach, and didn't beat goals-only overall.
+
+### Phase 6 follow-up: real sensor numbers
+
+The sensor model now uses the real BNO085/VL53L0X measurements
+(`hardware/measurements.md`): laser every other step, jitter growing with
+distance, a random ±25% laser calibration error, calmer IMU, ±6° IMU tilt.
+
+In this harsher sim, the original Brain G kept its core skills (speed 95%,
+turn 85%, still 99%) but approach fell to 5%. A brain retrained in it did no
+better (speed 89%, turn 85%, still 100%, approach 0%, new goals 27% vs 44%),
+so the original stays the reference. Plan for the real ball: the learned brain
+for speed/turn/still, and a simple hand-written reflex for approach.
