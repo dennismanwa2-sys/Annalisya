@@ -24,10 +24,10 @@ import numpy as np
 
 FEATURES = ("speed", "turn", "distance", "tilt")
 SCALE = np.array([8.0, 1.5, 1.2, 0.3])        # typical size of each feature
-TOLERANCE = np.array([1.0, 0.3, 0.12, 0.07])  # "close enough" counts as on target
-# Stopping a pendulum ball dead is hard (it rocks), so "stopped" in front of
-# something is a bit looser than "hold this speed".
-STOPPED_TOLERANCE = 1.5
+TOLERANCE = np.array([1.0, 0.3, 0.08, 0.07])  # "close enough" counts as on target
+# "Stopped" in front of something uses the speed tolerance too. (Loosening this
+# to 1.5 rad/s and the distance to 12 cm was tried: it didn't train better.)
+STOPPED_TOLERANCE = 1.0
 TRUST_LASER_TILT = 0.1  # rad (~6 deg): beyond this the laser may be seeing the floor
 LASER_MAX = 1.2
 GOAL_SECONDS = 8.0     # each goal lasts this long (approach needs time to reach a wall)
