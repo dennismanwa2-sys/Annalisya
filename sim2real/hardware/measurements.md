@@ -33,7 +33,22 @@ Taken with `hardware/code.py`, board on a desk (2026-10-05).
 The laser is slower than the brain's 20 ms step: on the robot use a ~20 ms
 timing budget, and in the sim hold the laser reading for 2 steps.
 
+## VL53L0X distance (board ~9 cm above the floor, like in the ball, facing a wall)
+
+| measured (paper lengths) | laser mean | std |
+|---|---|---|
+| 28 cm | 35.2 cm | 0.3 cm |
+| 56 cm | 68.1 cm | 0.8 cm |
+| 74 cm | 97.2 cm | 2.8 cm |
+
+- Reads 20-30% long. Could be a sensor scale error or the hand measurement;
+  either way the robot needs a distance calibration, and the sim should
+  randomize the laser's scale per episode.
+- Noise grows with distance (sim assumes a flat 1 cm).
+- Held by hand / near the desk, the ~25 deg wide cone hit the desk, floor or
+  hand and gave short, jumpy readings. The sim uses a thin ray.
+- The protective sticker on the chip must be removed (it read ~4 cm at any distance).
+
 ## Still to measure
 
-- Laser accuracy/noise at known distances (10-150 cm).
 - Laser through the clear shell (hamster ball).
