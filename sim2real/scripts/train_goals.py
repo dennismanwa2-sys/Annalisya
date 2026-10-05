@@ -45,13 +45,14 @@ def main():
     parser.add_argument("--no-randomize", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--name", help="run folder name (default: goals or goals_curious)")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
-    run_dir = Path("runs") / ("goals_curious" if args.curiosity > 0 else "goals")
+    run_dir = Path("runs") / (args.name or ("goals_curious" if args.curiosity > 0 else "goals"))
     run_dir.mkdir(parents=True, exist_ok=True)
     config = {"stage": args.stage, "memory": args.memory,
               "randomize": not args.no_randomize, "curiosity": args.curiosity}

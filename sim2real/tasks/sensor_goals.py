@@ -24,7 +24,10 @@ import numpy as np
 
 FEATURES = ("speed", "turn", "distance", "tilt")
 SCALE = np.array([8.0, 1.5, 1.2, 0.3])        # typical size of each feature
-TOLERANCE = np.array([1.0, 0.3, 0.08, 0.07])  # "close enough" counts as on target
+TOLERANCE = np.array([1.0, 0.3, 0.12, 0.07])  # "close enough" counts as on target
+# Stopping a pendulum ball dead is hard (it rocks), so "stopped" in front of
+# something is a bit looser than "hold this speed".
+STOPPED_TOLERANCE = 1.5
 TRUST_LASER_TILT = 0.1  # rad (~6 deg): beyond this the laser may be seeing the floor
 LASER_MAX = 1.2
 GOAL_SECONDS = 8.0     # each goal lasts this long (approach needs time to reach a wall)
@@ -108,7 +111,10 @@ class SensorGoals:
 
     @staticmethod
     def on_target(features, target, mask):
-        close = (np.abs(features - target) <= TOLERANCE) | (np.asarray(mask) == 0)
+        mask = np.asarray(mask)
+        tolerance = np.broadcast_to(TOLERANCE, mask.shape).copy()
+        tolerance[..., 0] = np.where(mask[..., 2] > 0, STOPPED_TOLERANCE, tolerance[..., 0])
+        close = (np.abs(features - target) <= tolerance) | (mask == 0)
         return close.all(-1).astype(np.float32)
 
     @staticmethod
