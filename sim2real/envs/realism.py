@@ -19,6 +19,9 @@ class SensorModel:
         self.noise = np.array([c.noise for c in channels])
         self.bias_std = np.array([c.bias for c in channels])
         self.resolution = np.array([c.resolution for c in channels])
+        self.noise_growth = np.array([c.noise_growth for c in channels])
+        self.every = np.array([c.every for c in channels])
+        self.out_of_range = np.array([c.out_of_range for c in channels])
         self.buffer = deque(maxlen=max_delay_steps + 1)
 
     def reset(self, rng: np.random.Generator, first_reading: np.ndarray,
@@ -29,14 +32,26 @@ class SensorModel:
         self.delay = delay
         self.buffer.clear()
         self.buffer.extend([first_reading] * self.buffer.maxlen)
+        # Slow sensors update every few steps; which step is random per episode.
+        self.step = int(rng.integers(0, self.every.max()))
+        self.held = None
 
     def __call__(self, clean: np.ndarray) -> np.ndarray:
         self.buffer.append(clean)
-        reading = self.buffer[-1 - self.delay] + self.bias
-        reading = reading + self.rng.normal(0.0, 1.0, reading.shape) * self.noise * self.noise_scale
+        true = self.buffer[-1 - self.delay]
+        noise = self.noise + self.noise_growth * true ** 2
+        reading = true + self.bias + self.rng.normal(0.0, 1.0, true.shape) * noise * self.noise_scale
         rounded = self.resolution > 0
         reading[rounded] = (np.round(reading[rounded] / self.resolution[rounded])
                             * self.resolution[rounded])
+        far = true >= self.out_of_range
+        reading[far] = self.out_of_range[far]
+        # Channels with no new reading this step repeat their last one.
+        if self.held is not None:
+            stale = self.step % self.every != 0
+            reading[stale] = self.held[stale]
+        self.held = reading.copy()
+        self.step += 1
         return reading / self.scale
 
 

@@ -76,22 +76,29 @@ class PendulumBall(Body):
         # Speed = encoder counts in one control step, so it comes in steps this big.
         encoder_step = 2 * math.pi / params.encoder_counts_per_rev / control_dt
         self.channels = (
+            # Noise levels: the real BNO085 measured on a desk (hardware/measurements.md)
+            # was much calmer (gravity 0.0005, gyro 0.0008 rad/s, accel 0.02); these
+            # keep ~5x margin for motor vibration inside a rolling ball.
             # Which way is down, as the IMU sees it (from its orientation estimate).
-            Channel("gravity_x", 1.0, noise=0.01, bias=0.02),
-            Channel("gravity_y", 1.0, noise=0.01, bias=0.02),
-            Channel("gravity_z", 1.0, noise=0.01, bias=0.02),
+            # (The real BNO085 reports the opposite sign: the robot uses -gravity.)
+            Channel("gravity_x", 1.0, noise=0.003, bias=0.02),
+            Channel("gravity_y", 1.0, noise=0.003, bias=0.02),
+            Channel("gravity_z", 1.0, noise=0.003, bias=0.02),
             # How fast the IMU is rotating (rad/s).
-            Channel("gyro_x", 5.0, noise=0.02, bias=0.02),
-            Channel("gyro_y", 5.0, noise=0.02, bias=0.02),
-            Channel("gyro_z", 5.0, noise=0.02, bias=0.02),
+            Channel("gyro_x", 5.0, noise=0.005, bias=0.005),
+            Channel("gyro_y", 5.0, noise=0.005, bias=0.005),
+            Channel("gyro_z", 5.0, noise=0.005, bias=0.005),
             # Acceleration including gravity (m/s^2).
-            Channel("accel_x", 10.0, noise=0.1, bias=0.1),
-            Channel("accel_y", 10.0, noise=0.1, bias=0.1),
-            Channel("accel_z", 10.0, noise=0.1, bias=0.1),
+            Channel("accel_x", 10.0, noise=0.05, bias=0.1),
+            Channel("accel_y", 10.0, noise=0.05, bias=0.1),
+            Channel("accel_z", 10.0, noise=0.05, bias=0.1),
             # Drive motor speed from encoder counts (rad/s).
             Channel("drive_speed", params.drive_no_load_speed, resolution=encoder_step),
-            # Distance to whatever is straight ahead of the pendulum (m).
-            Channel("distance", params.range_max, noise=0.01, resolution=0.001),
+            # Distance to whatever is straight ahead of the pendulum (m). Measured:
+            # jitter 0.3 cm at 28 cm, 0.8 at 56, 2.8 at 74 (grows ~ distance^2), and
+            # a new reading only every ~38 ms, i.e. every other 20 ms step.
+            Channel("distance", params.range_max, noise=0.003, noise_growth=0.05,
+                    resolution=0.001, every=2, out_of_range=params.range_max),
         )
 
     def xml(self) -> dict:
@@ -191,6 +198,7 @@ class PendulumBall(Body):
         forward = data.site_xmat[site].reshape(3, 3)[:, 0]
         hit = mujoco.mj_ray(model, data, data.site_xpos[site], forward, LASER_SEES, 1,
                             model.body(SHELL_BODY).id, np.zeros(1, np.int32))
+        hit *= getattr(self, "laser_scale", 1.0)  # an uncalibrated laser reads long/short
         if hit < 0 or hit > self.p.range_max:
             return self.p.range_max
         return max(hit, self.p.range_min)
@@ -215,7 +223,9 @@ class PendulumBall(Body):
             "motor_speed": u(0.8, 1.2),
             "servo_stiffness": u(0.7, 1.3),
             "deadband": u(0.05, 0.2),          # ...except these, which are values
-            "imu_tilt_deg": tuple(u(-3, 3, size=2)),
+            "imu_tilt_deg": tuple(u(-6, 6, size=2)),   # real "flat" read ~5 deg off
+            # The real laser read 20-30% long before calibration.
+            "laser_scale": u(0.75, 1.3),
         }
 
     def apply_physics(self, model, physics: dict) -> None:
@@ -251,6 +261,8 @@ class PendulumBall(Body):
         steer = model.actuator("steer_servo").id
         model.actuator_gainprm[steer, 0] = p.steer_kp * k * p.steer_max_angle
         model.actuator_biasprm[steer, 1:3] = [-p.steer_kp * k, -p.steer_kv * k]
+
+        self.laser_scale = f("laser_scale", 1.0)
 
         # IMU glued on slightly crooked.
         ax, ay = np.radians(f("imu_tilt_deg", (0.0, 0.0)))

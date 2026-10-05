@@ -19,6 +19,11 @@ class Channel:
     noise: float = 0.0       # std of random jitter on every reading
     bias: float = 0.0        # std of a constant offset, drawn once per episode
     resolution: float = 0.0  # readings are rounded to this step (0 = smooth)
+    noise_growth: float = 0.0  # extra jitter std per (value^2), for noise that grows
+                               # with distance like a laser's
+    every: int = 1           # a new reading every this many control steps (held between)
+    out_of_range: float = float("inf")  # true values at/above this read exactly this
+                                        # (a laser seeing nothing reports "nothing", no jitter)
 
 
 class Body(ABC):
