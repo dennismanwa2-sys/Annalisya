@@ -10,6 +10,7 @@ Thonny's Shell:
   6  through plastic  the laser looking through the shell
   7  speed            how long each sensor takes to read
   8  heading          the chip's own heading: drift sitting still, and turns
+  9  live heading     heading two ways, live, while you turn it (Ctrl+C to stop)
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib.
 """
@@ -76,12 +77,22 @@ def read_imu():
     return [gx / G, gy / G, gz / G, wx, wy, wz, ax, ay, az]
 
 
-def read_heading():
-    """Which way the chip faces, in degrees (counter-clockwise = bigger), from
-    the BNO085's own sensor fusion ("game rotation vector": gyro + accelerometer,
-    no compass). Zero is wherever it faced when it started."""
-    x, y, z, w = imu().game_quaternion
-    return math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+def read_quaternion():
+    """The BNO085's own orientation estimate ("game rotation vector": gyro +
+    accelerometer, no compass), as (x, y, z, w)."""
+    return imu().game_quaternion
+
+
+def heading_since(q0, q):
+    """Degrees turned around the vertical from orientation q0 to q
+    (counter-clockwise seen from above = positive). Works however the board
+    is mounted: it takes the turn in the world frame, not the chip's."""
+    x0, y0, z0, w0 = q0
+    x1, y1, z1, w1 = q
+    # r = q * conjugate(q0): the rotation from q0 to q, in world axes
+    rz = w1 * -z0 + z1 * w0 + x1 * -y0 - y1 * -x0
+    rw = w1 * w0 - x1 * -x0 - y1 * -y0 - z1 * -z0
+    return turned(0, math.degrees(2 * math.atan2(rz, rw)))
 
 
 def turned(start, now):
@@ -89,11 +100,11 @@ def turned(start, now):
     return (now - start + 180) % 360 - 180
 
 
-def steady_heading(seconds=1.0):
-    """Average heading over a second (it's sitting still)."""
-    rows, _ = collect(seconds, lambda: read_heading(), period=0.02)
-    start = rows[0]
-    return start + sum(turned(start, h) for h in rows) / len(rows)
+def steady_heading(q0, seconds=1.0):
+    """Average heading since q0 over a second (it's sitting still)."""
+    rows, _ = collect(seconds, lambda: heading_since(q0, read_quaternion()), period=0.02)
+    first = rows[0]
+    return first + sum(turned(first, h) for h in rows) / len(rows)
 
 
 def read_distance():
@@ -237,10 +248,11 @@ def heading():
     print("  Part 1: drift. Put the board flat, chip side up, and don't touch it")
     print("  or the desk for 5 minutes. (The real chip should drift < 1 degree.)")
     ask("Enter to start.")
-    start = steady_heading()
+    q0 = read_quaternion()
+    start = steady_heading(q0)
     for minute in range(1, 11):
         time.sleep(29)
-        drift = turned(start, steady_heading())
+        drift = turned(start, steady_heading(q0))
         print(f"  {minute * 0.5:4.1f} min: {drift:+6.2f} degrees")
     print(f"  Drift: {drift / 5:+.2f} degrees per minute")
 
@@ -248,16 +260,50 @@ def heading():
     print("  straight (a book or the laptop). Each time, lift it, turn it, and push")
     print("  it back against an edge, so every turn is exactly 90 degrees.")
     ask("Against the edge, hands off. Enter.")
-    start = steady_heading()
+    q0 = read_quaternion()
     for step, expect in (("Turn it 90 degrees LEFT (counter-clockwise), against an edge.", 90),
                          ("Another 90 LEFT.", 180),
                          ("Now spin it around 3 full times any way you like, wave it around, "
                           "tap it, then put it back the way it was after the last step.", 180),
                          ("Turn it 180 back to where it started.", 0)):
         ask(step + " Enter when it's sitting still.")
-        now = turned(start, steady_heading())
+        now = steady_heading(q0)
         print(f"  reads {now:+7.1f} degrees (should be {expect:+4d}),"
               f" off by {turned(expect, now):+5.1f}")
+
+
+def live_heading():
+    """Two independent headings side by side: the chip's own (fused) one, and
+    one we add up ourselves from the gyro. If they disagree, one is broken."""
+    print("  Board flat, chip side up. Turn it slowly by hand and watch.")
+    print("  chip = the BNO085's heading, gyro = turn rate added up here,")
+    print("  up = which board axis points up (x, y or z, and its sign).")
+    print("  Ctrl+C to stop.")
+    chip = imu()
+    q0 = read_quaternion()
+    gyro_heading = 0.0
+    last = next_print = time.monotonic()
+    try:
+        while True:
+            try:
+                q = read_quaternion()
+                g = chip.gravity
+                w = chip.gyro
+            except Exception:
+                continue  # a dropped packet: just try again
+            now = time.monotonic()
+            norm = math.sqrt(g[0] ** 2 + g[1] ** 2 + g[2] ** 2) or 1
+            # The real chip's gravity points up (measurements.md).
+            gyro_heading += math.degrees((w[0] * g[0] + w[1] * g[1] + w[2] * g[2]) / norm) * (now - last)
+            last = now
+            if now >= next_print:
+                next_print = now + 0.25
+                axis = max(range(3), key=lambda i: abs(g[i]))
+                up = ("+" if g[axis] > 0 else "-") + "xyz"[axis]
+                print(f"  chip {heading_since(q0, q):+7.1f}   gyro {turned(0, gyro_heading):+7.1f}"
+                      f"   up {up}")
+    except KeyboardInterrupt:
+        print()
 
 
 MENU = (
@@ -271,6 +317,7 @@ MENU = (
         "Hold the plastic ~5 cm in front of the laser (like inside the ball), then a wall behind.")),
     ("speed", speed),
     ("heading", heading),
+    ("live heading", live_heading),
 )
 
 while True:
