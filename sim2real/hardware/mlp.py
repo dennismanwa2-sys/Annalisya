@@ -70,12 +70,24 @@ class MLP:
         return h
 
 
+def tanh(x):
+    """CircuitPython's math has no tanh on this board."""
+    if x > 20:
+        return 1.0
+    if x < -20:
+        return -1.0
+    return 1 - 2 / (math.exp(2 * x) + 1)
+
+
 def drive_command(actor_out):
     """The driving brain's output -> motor commands in -1..1 (tanh of the
     first half; the second half is its uncertainty, unused on the robot)."""
     n = len(actor_out) // 2
-    return [math.tanh(v) for v in actor_out[:n]]
+    return [tanh(v) for v in actor_out[:n]]
 
 
 def bump_probability(detector_out):
-    return 1 / (1 + math.exp(-detector_out[0]))
+    x = detector_out[0]
+    if x < -40:
+        return 0.0
+    return 1 / (1 + math.exp(-x)) if x < 40 else 1.0
