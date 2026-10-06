@@ -22,7 +22,7 @@ from bodies.base import Body, Channel
 @dataclass
 class BallParams:
     # --- shell ---
-    shell_radius: float = 0.09       # m (18 cm diameter ball)
+    shell_radius: float = 0.0889     # m (Kaytee 7" hamster ball: 17.78 cm measured)
     shell_mass: float = 0.15         # kg
 
     # --- pendulum: yoke (motor + frame near the axle) and bob (battery + electronics) ---
