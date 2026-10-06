@@ -70,8 +70,12 @@ class PendulumBall(Body):
     actuators = ACTUATORS
     battery_powered = (True, False)  # the drive motor weakens as the battery drains
 
-    def __init__(self, params: BallParams = BallParams(), control_dt: float = 0.02):
+    def __init__(self, params: BallParams = BallParams(), control_dt: float = 0.02,
+                 laser: bool = True):
+        """laser=False: no distance sensor. The real VL53L0X can't see through the
+        hamster-ball shell (it reads the shell itself; hardware/measurements.md)."""
         self.p = params
+        self.laser = laser
         self.deadband = (params.drive_deadband, 0.0)
         # Speed = encoder counts in one control step, so it comes in steps this big.
         encoder_step = 2 * math.pi / params.encoder_counts_per_rev / control_dt
@@ -100,6 +104,8 @@ class PendulumBall(Body):
             Channel("distance", params.range_max, noise=0.003, noise_growth=0.05,
                     resolution=0.001, every=2, out_of_range=params.range_max),
         )
+        if not laser:
+            self.channels = self.channels[:-1]
 
     def xml(self) -> dict:
         p = self.p
@@ -188,7 +194,7 @@ class PendulumBall(Body):
             data.sensor("imu_gyro").data,
             data.sensor("imu_accel").data,
             data.sensor("drive_speed").data,
-            [self._laser_distance(model, data)],
+            [self._laser_distance(model, data)] if self.laser else [],
         ])
 
     def _laser_distance(self, model, data) -> float:

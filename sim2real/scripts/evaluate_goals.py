@@ -60,9 +60,14 @@ def main():
 
     tests = {}
     rng = np.random.default_rng(123)
+    has_laser = all(goals.distance is not None for _, goals, _ in brains.values())
     for name, make in GOAL_TYPES.items():
+        if name == "approach" and not has_laser:
+            continue
         tests[name] = [make(rng) for _ in range(args.goals)]
     for name, goal in NEW_GOALS.items():
+        if goal[1][2] and not has_laser:
+            continue
         tests["new: " + name] = [goal] * (args.goals // 2)
 
     print(f"Time on target (second half of each 8 s goal, {args.goals} tries per type):\n")
@@ -76,7 +81,7 @@ def main():
             totals[name].append(score)
             row += f"{score:>16.0%}"
         print(row, flush=True)
-    n = len(GOAL_TYPES)
+    n = sum(not test.startswith("new:") for test in tests)
     print(f"\n{'average, practiced':22}" + "".join(f"{np.mean(t[:n]):>16.0%}"
                                                  for t in totals.values()))
     print(f"{'average, new goals':22}" + "".join(f"{np.mean(t[n:]):>16.0%}"

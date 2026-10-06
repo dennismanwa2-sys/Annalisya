@@ -55,7 +55,8 @@ class SensorGoals:
         self.speed = obs_names.index("drive_speed")
         self.gyro = [obs_names.index(f"gyro_{axis}") for axis in "xyz"]
         self.gravity = [obs_names.index(f"gravity_{axis}") for axis in "xyz"]
-        self.distance = obs_names.index("distance")
+        # No laser (the real ball's shell blocks it): distance always reads "nothing".
+        self.distance = obs_names.index("distance") if "distance" in obs_names else None
 
     def features(self, obs):
         """[speed, turn, distance, tilt] in real units. Speed and turn are averaged over
@@ -68,7 +69,8 @@ class SensorGoals:
         up = -stacked[..., self.gravity]                     # gravity points down
         up = up / (np.linalg.norm(up, axis=-1, keepdims=True) + 1e-9)
         turn = (gyro * up).sum(-1).mean(-1)                  # rotation around "up"
-        distance = stacked[..., -1, self.distance] * 1.2     # undo the /1.2 normalization
+        distance = (stacked[..., -1, self.distance] * 1.2    # undo the /1.2 normalization
+                    if self.distance is not None else np.full(speed.shape, LASER_MAX))
         tilt = np.arcsin(np.clip(-up[..., -1, 0], -1, 1))    # laser axis is the IMU's x
         return np.stack([speed, turn, distance, tilt], axis=-1)
 
@@ -152,7 +154,8 @@ def load_goal_brain(run_dir, **env_overrides):
     from brain.sac import Actor
     run_dir = Path(run_dir)
     config = json.loads((run_dir / "config.json").read_text())
-    settings = {k: config[k] for k in ("stage", "memory", "randomize")} | env_overrides
+    settings = ({k: config[k] for k in ("stage", "memory", "randomize")}
+                | {"laser": config.get("laser", True)} | env_overrides)
     env, goals = make_goal_env(**settings)
     actor = Actor(env.observation_space.shape[0] + 2 * len(FEATURES), env.action_space.shape[0])
     actor.load_state_dict(torch.load(run_dir / "brain.pt", weights_only=False)["actor"])
@@ -164,11 +167,12 @@ def load_goal_brain(run_dir, **env_overrides):
     return env, goals, act
 
 
-def make_goal_env(stage=3, memory=4, randomize=True):
+def make_goal_env(stage=3, memory=4, randomize=True, laser=True):
     """Ball in a curriculum world (walls, so 'approach' goals are possible),
-    with domain randomization and short-term memory from Phase 5B."""
+    with domain randomization and short-term memory from Phase 5B. Without the
+    laser there are no approach goals (nothing ever reads as "in front")."""
     from envs.memory import FrameStack
     from envs.robot_env import make_ball_env
     env = make_ball_env(stage=stage, randomize=randomize, episode_seconds=EPISODE_SECONDS,
-                        random_start=True)
+                        random_start=True, laser=laser)
     return (FrameStack(env, memory) if memory > 1 else env), SensorGoals(env.obs_names, memory)

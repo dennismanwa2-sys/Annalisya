@@ -43,6 +43,8 @@ def main():
     parser.add_argument("--stage", type=int, default=3)
     parser.add_argument("--memory", type=int, default=4)
     parser.add_argument("--no-randomize", action="store_true")
+    parser.add_argument("--no-laser", action="store_true",
+                        help="ball without the distance sensor (the real shell blocks it)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--name", help="run folder name (default: goals or goals_curious)")
@@ -54,11 +56,11 @@ def main():
     np.random.seed(args.seed)
     run_dir = Path("runs") / (args.name or ("goals_curious" if args.curiosity > 0 else "goals"))
     run_dir.mkdir(parents=True, exist_ok=True)
-    config = {"stage": args.stage, "memory": args.memory,
+    config = {"stage": args.stage, "memory": args.memory, "laser": not args.no_laser,
               "randomize": not args.no_randomize, "curiosity": args.curiosity}
     (run_dir / "config.json").write_text(json.dumps(config))
 
-    env, goals = make_goal_env(args.stage, args.memory, config["randomize"])
+    env, goals = make_goal_env(args.stage, args.memory, config["randomize"], config["laser"])
     obs_dim, act_dim = env.observation_space.shape[0], env.action_space.shape[0]
     frame = obs_dim // args.memory
     n_sensors = len(env.unwrapped.body.channels)
