@@ -32,6 +32,8 @@ tasks/sensor_goals.py     speed / turn / distance-ahead / tilt goals and their r
 brain/her.py              replay memory with hindsight (misses become lessons)
 brain/bump.py             learned bump sense: "am I pressed against something?"
 scripts/train_bump.py     train + test the bump sense (~5 min)
+brain/odometry.py         dead reckoning: position from encoder + gyro only
+scripts/test_odometry.py  how far dead reckoning drifts (outputs/odometry.png)
 hardware/code.py          CircuitPython sensor bring-up + experiments (Feather ESP32-S3)
 scripts/train_curious.py  Phases 4-5A: curiosity through the curriculum
                           (--reward disagreement/none/random/error, --max-stage)
@@ -193,3 +195,18 @@ brain for the real ball:
 | speed + turn | 33% | 48% | 3% |
 | still | 99% | 99% | 10% |
 | never-practiced (speed ±10, turn 1.4) | 59% | 58% | 3% |
+
+## Mapping, step 2 — dead reckoning
+
+```powershell
+python -m scripts.test_odometry
+```
+
+Speed = (drive encoder + gyro around the axle) × shell radius (the encoder alone
+misses the pendulum's rocking); heading = gyro turn rate, integrated.
+
+Reference (12 drives of 24 s, ~4.3 m each, real-sensor sim, no-laser Brain G
+following random goals): position error at the end 0.22 m = 5% of the distance;
+heading error 14°; the distance itself reads 8% short (`--scale 1.09` fixes
+that, but the heading error dominates). The simulated gyro bias (0.005 rad/s)
+is ~25x the real BNO085's, so the real heading may drift less.
