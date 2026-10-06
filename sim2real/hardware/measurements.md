@@ -49,6 +49,19 @@ timing budget, and in the sim hold the laser reading for 2 steps.
   hand and gave short, jumpy readings. The sim uses a thin ray.
 - The protective sticker on the chip must be removed (it read ~4 cm at any distance).
 
+## VL53L0X through the hamster ball's plastic (plastic ~5 cm in front of the chip)
+
+| wall at | laser mean | std |
+|---|---|---|
+| 36 cm (solid) | 12.1-12.2 cm | 0.2 cm |
+| 64 cm (solid) | 11.7 cm | 0.2 cm |
+| 96 cm (solid) | 13.1 cm | 0.2 cm |
+| 96 cm (through a vent) | 4.5 cm | 0.2 cm |
+
+The laser sees the plastic itself, not the wall: light bouncing straight back
+off the shell ("crosstalk"). Looking straight through a sphere's surface (as
+from the ball's center) is the worst case for this.
+
 ## Still to measure
 
-- Laser through the clear shell (hamster ball).
+- Plastic tilted ~20 deg to the laser, and plastic touching the chip.
