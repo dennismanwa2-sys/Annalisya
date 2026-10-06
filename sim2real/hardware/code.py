@@ -12,9 +12,12 @@ Thonny's Shell:
   8  heading          the chip's own heading: drift sitting still, and turns
   9  live heading     heading two ways, live, while you turn it (Ctrl+C to stop)
   10 brain speed      run the trained brain and bump sense: right answers? fast enough?
+  11 motor check      motor driver, servo and encoder: found? which way? how fast?
+  12 drive            the trained brain drives the ball; you give goals by typing
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib,
-and for 10: mlp.py and the brain folder (from scripts/export_brain.py) on CIRCUITPY.
+for 10-12: mlp.py and the brain folder (from scripts/export_brain.py), and for
+11-12: robot.py (settings for your build are at its top).
 """
 
 import json
@@ -358,6 +361,102 @@ def brain_speed():
           f" -> {'FITS' if total < 20 else 'TOO SLOW'}")
 
 
+def motor_check():
+    import robot
+    hw = robot.FeatherHardware(i2c, imu(), need_motor=False)
+    print("  Motor driver:", "found" if hw.motor else "NOT FOUND (check its QT cable, run 1)")
+    try:
+        ask("Servo: watch its arm. Enter to start.")
+        for name, command in (("center", 0.0), ("steer +1", 1.0), ("steer -1", -1.0),
+                              ("center", 0.0)):
+            hw.set_servo(command)
+            time.sleep(1.0)
+            up, _, _ = hw.read_imu()
+            print(f"  {name:9} gravity_y {up[1] / G:+.2f}")
+        print("  If the BNO085 rides on the pendulum: gravity_y should go NEGATIVE at")
+        print("  steer +1. If it goes positive, set STEER_SIGN = -1 in robot.py.")
+        if not hw.motor:
+            return
+        ask("Motor: hold the ball (or the frame) off the ground. Enter to start.")
+
+        def spin(command, seconds):
+            hw.set_motor(command)
+            time.sleep(seconds - 0.5)
+            start, t0 = hw.encoder_counts(), time.monotonic()
+            time.sleep(0.5)
+            counts = hw.encoder_counts() - start
+            return counts / robot.COUNTS_PER_REV * 2 * math.pi / (time.monotonic() - t0)
+
+        for command, seconds in ((0.3, 1.5), (1.0, 2.0), (-0.3, 1.5)):
+            speed = spin(command, seconds)
+            print(f"  command {command:+.1f}: encoder speed {speed:+6.2f} rad/s")
+            hw.set_motor(0.0)
+            time.sleep(0.5)
+        print("  Command +0.3 should read a POSITIVE speed (else set ENCODER_SIGN = -1),")
+        print("  and spin the shell so the ball would roll toward the BNO085's x arrow")
+        print("  (else set DRIVE_SIGN = -1). The simulation expects about 15 rad/s at +1.0.")
+    finally:
+        hw.stop()
+
+
+def drive():
+    import supervisor
+    import sys
+
+    import robot
+    print("  Loading the brain...")
+    ball = robot.Robot(robot.FeatherHardware(i2c, imu()))
+    print("  Type a letter, then Enter:  w faster   s slower   a left   d right")
+    print("                              x stop     q quit     (60 s max)")
+    ask("Ball on the floor, room to roll. Enter to start.")
+    speed_goal, turn_goal, bumps, slow_steps, tipped = 0.0, 0.0, 0, 0, 0
+    start = last = time.monotonic_ns()
+    next_print = start
+    try:
+        while time.monotonic_ns() - start < 60_000_000_000:
+            while supervisor.runtime.serial_bytes_available:
+                key = sys.stdin.read(1).lower()
+                if key == "q":
+                    return
+                speed_goal += {"w": 1.0, "s": -1.0}.get(key, 0.0)
+                turn_goal += {"a": 0.3, "d": -0.3}.get(key, 0.0)
+                if key == "x":
+                    speed_goal = turn_goal = 0.0
+                speed_goal = robot.clip(speed_goal, -8.0, 8.0)
+                turn_goal = robot.clip(round(turn_goal, 1), -1.2, 1.2)
+                ball.goal(speed=speed_goal, turn=turn_goal)
+            now = time.monotonic_ns()
+            dt = max((now - last) / 1e9, 0.005)
+            last = now
+            drive_cmd, steer_cmd, chance, bumped = ball.step(dt)
+            if bumped:  # feel a bump: stop, and wait for the next order
+                bumps += 1
+                speed_goal = turn_goal = 0.0
+                ball.goal(speed=0.0, turn=0.0)
+                print("  BUMP! stopped. (w to go again)")
+            up_z = -ball.frames[-1][2]
+            tipped = tipped + 1 if up_z < 0.3 else 0
+            if tipped > 25:
+                print("  Tipped over: stopping.")
+                return
+            used = (time.monotonic_ns() - now) / 1e6
+            slow_steps += used > 20
+            if now >= next_print:
+                next_print = now + 500_000_000
+                speed, turn = ball.features()
+                print(f"  goal speed {speed_goal:+.0f} turn {turn_goal:+.1f} | "
+                      f"now speed {speed:+5.1f} turn {turn:+5.2f} | "
+                      f"motor {drive_cmd:+.2f} steer {steer_cmd:+.2f} | "
+                      f"bump {chance:.2f} | step {used:4.1f} ms")
+            while time.monotonic_ns() - now < 20_000_000:  # one step every 20 ms
+                pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        ball.stop()
+        print(f"  Stopped. Bumps felt: {bumps}. Steps over 20 ms: {slow_steps}.")
+
+
 MENU = (
     ("I2C scan", scan),
     ("live view", live),
@@ -371,6 +470,8 @@ MENU = (
     ("heading", heading),
     ("live heading", live_heading),
     ("brain speed", brain_speed),
+    ("motor check", motor_check),
+    ("drive", drive),
 )
 
 while True:
