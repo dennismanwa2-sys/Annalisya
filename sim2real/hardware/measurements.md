@@ -65,3 +65,16 @@ from the ball's center) is the worst case for this.
 ## Still to measure
 
 - Plastic tilted ~20 deg to the laser, and plastic touching the chip.
+
+## Heading (BNO085 game rotation vector), code.py options 8 and 9
+
+- Sitting still on the desk for 5 minutes: drifted **0.05 degrees** in total
+  (-0.01 deg/min). The sim allows up to 1 deg/min, so it is pessimistic.
+- Turning flat on the desk (board inside a closed notebook, spun by hand),
+  the chip's own heading and our gyro-integrated heading agreed within
+  **0.3 degrees**: 89.6 vs 89.3 after a quarter turn, -176.5 vs -176.6 after
+  a second one. Counter-clockwise seen from above = positive, as in the sim.
+- The first try read 7 degrees for a 90-degree turn because the board was
+  being flipped over (the "up" axis went +z -> -y -> -z), not turned flat.
+  The heading math now measures the turn around the vertical, so it works
+  however the board is mounted (it was chip side down in the good run).
