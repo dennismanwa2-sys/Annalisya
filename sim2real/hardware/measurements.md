@@ -78,3 +78,20 @@ from the ball's center) is the worst case for this.
   being flipped over (the "up" axis went +z -> -y -> -z), not turned flat.
   The heading math now measures the turn around the vertical, so it works
   however the board is mounted (it was chip side down in the good run).
+
+## Brain on the Feather (code.py option 10)
+
+Exported with `python -m scripts.export_brain`, run by `hardware/mlp.py`.
+
+| | time per run |
+|---|---|
+| goal brain (ulab) | 4.07 ms |
+| bump sense (ulab) | 4.99 ms |
+| goal brain (plain Python) | 72.71 ms |
+| bump sense (plain Python) | 91.65 ms |
+| reading the BNO085 | 5.73 ms |
+
+Answers match PyTorch (motor commands within 0.000001). One full step (read
++ brain + bump sense) = 14.8 ms of the 20 ms budget: the ball can think on its
+own, with ulab. Headroom ~5 ms for the motor driver and servo; if needed, the
+bump sense can run every other step.
