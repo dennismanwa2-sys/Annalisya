@@ -11,10 +11,13 @@ Thonny's Shell:
   7  speed            how long each sensor takes to read
   8  heading          the chip's own heading: drift sitting still, and turns
   9  live heading     heading two ways, live, while you turn it (Ctrl+C to stop)
+  10 brain speed      run the trained brain and bump sense: right answers? fast enough?
 
-Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib.
+Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib,
+and for 10: mlp.py and the brain folder (from scripts/export_brain.py) on CIRCUITPY.
 """
 
+import json
 import math
 import time
 
@@ -306,6 +309,55 @@ def live_heading():
         print()
 
 
+def brain_speed():
+    import gc
+    from mlp import MLP, bump_probability, drive_command, np
+    print("  Loading the brains...")
+    gc.collect()
+    actor, bump = MLP("brain", "actor"), MLP("brain", "bump")
+    checks = json.load(open("brain/check.json"))
+    gc.collect()
+    print(f"  ulab (fast math): {'yes' if np is not None else 'NOT FOUND - plain Python only'}")
+
+    # 1. Same answers as on the laptop?
+    worst_drive = worst_bump = 0.0
+    for c in checks:
+        drive = drive_command(actor.forward(c["actor_in"]))
+        worst_drive = max([worst_drive] + [abs(a - b) for a, b in zip(drive, c["drive"])])
+        worst_bump = max(worst_bump, abs(bump_probability(bump.forward(c["bump_in"])) - c["bump"]))
+    ok = worst_drive < 0.001 and worst_bump < 0.001
+    print(f"  Answers vs. the laptop: motor commands off by {worst_drive:.6f},"
+          f" bump chance off by {worst_bump:.6f} -> {'MATCH' if ok else 'DIFFERENT!'}")
+
+    # 2. How long does each take?
+    def ms(run, x, times):
+        start = time.monotonic_ns()
+        for _ in range(times):
+            run(x)
+        return (time.monotonic_ns() - start) / times / 1e6
+
+    x_actor, x_bump = checks[0]["actor_in"], checks[0]["bump_in"]
+    rows = []
+    if np is not None:
+        rows.append(("brain (ulab)", ms(actor.forward, x_actor, 200)))
+        rows.append(("bump sense (ulab)", ms(bump.forward, x_bump, 200)))
+    rows.append(("brain (plain Python)", ms(actor.forward_plain, x_actor, 5)))
+    rows.append(("bump sense (plain Python)", ms(bump.forward_plain, x_bump, 5)))
+    try:
+        imu()
+        rows.append(("reading the BNO085", ms(lambda _: read_imu(), None, 100)))
+    except Exception as error:
+        print("  (BNO085 not read:", error, ")")
+    for name, t in rows:
+        print(f"  {name:28}{t:8.2f} ms")
+    fast = {name: t for name, t in rows}
+    path = "ulab" if np is not None else "plain Python"
+    total = (fast[f"brain ({path})"] + fast[f"bump sense ({path})"]
+             + fast.get("reading the BNO085", 0))
+    print(f"  One full step (read + brain + bump sense): {total:.1f} ms of the 20 ms budget"
+          f" -> {'FITS' if total < 20 else 'TOO SLOW'}")
+
+
 MENU = (
     ("I2C scan", scan),
     ("live view", live),
@@ -318,6 +370,7 @@ MENU = (
     ("speed", speed),
     ("heading", heading),
     ("live heading", live_heading),
+    ("brain speed", brain_speed),
 )
 
 while True:
