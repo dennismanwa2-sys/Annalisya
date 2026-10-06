@@ -182,3 +182,14 @@ python -m scripts.train_goals --no-laser --name goals_nolaser
 Reference (40 unseen episodes): at threshold 0.5 it's right 86% of the time it
 says "bump", catches 78% of all contacts and 96% of solid ones (0.2 s+), with
 ~3 false alarms per minute.
+
+No-laser Brain G (`runs/goals_nolaser`, 400k steps, real-sensor sim) — the
+brain for the real ball:
+
+| goal | no-laser G | original G (with laser) | random |
+|---|---|---|---|
+| speed | 93% | 95% | 10% |
+| turn | 88% | 85% | 20% |
+| speed + turn | 33% | 48% | 3% |
+| still | 99% | 99% | 10% |
+| never-practiced (speed ±10, turn 1.4) | 59% | 58% | 3% |
