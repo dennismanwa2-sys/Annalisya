@@ -9,6 +9,7 @@ Thonny's Shell:
   5  distance         the laser at distances you measured with a ruler
   6  through plastic  the laser looking through the shell
   7  speed            how long each sensor takes to read
+  8  heading          the chip's own heading: drift sitting still, and turns
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib.
 """
@@ -38,14 +39,14 @@ sensors = {}
 
 def imu():
     if "imu" not in sensors:
-        from adafruit_bno08x import (BNO_REPORT_ACCELEROMETER, BNO_REPORT_GRAVITY,
-                                     BNO_REPORT_GYROSCOPE)
+        from adafruit_bno08x import (BNO_REPORT_ACCELEROMETER, BNO_REPORT_GAME_ROTATION_VECTOR,
+                                     BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE)
         from adafruit_bno08x.i2c import BNO08X_I2C
         for attempt in range(3):
             try:
                 chip = BNO08X_I2C(i2c)
                 for report in (BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE,
-                               BNO_REPORT_ACCELEROMETER):
+                               BNO_REPORT_ACCELEROMETER, BNO_REPORT_GAME_ROTATION_VECTOR):
                     chip.enable_feature(report)
                 time.sleep(0.5)  # let the first readings arrive
                 sensors["imu"] = chip
@@ -73,6 +74,26 @@ def read_imu():
     wx, wy, wz = chip.gyro
     ax, ay, az = chip.acceleration
     return [gx / G, gy / G, gz / G, wx, wy, wz, ax, ay, az]
+
+
+def read_heading():
+    """Which way the chip faces, in degrees (counter-clockwise = bigger), from
+    the BNO085's own sensor fusion ("game rotation vector": gyro + accelerometer,
+    no compass). Zero is wherever it faced when it started."""
+    x, y, z, w = imu().game_quaternion
+    return math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+def turned(start, now):
+    """Degrees from start to now, wrapped to -180..180."""
+    return (now - start + 180) % 360 - 180
+
+
+def steady_heading(seconds=1.0):
+    """Average heading over a second (it's sitting still)."""
+    rows, _ = collect(seconds, lambda: read_heading(), period=0.02)
+    start = rows[0]
+    return start + sum(turned(start, h) for h in rows) / len(rows)
 
 
 def read_distance():
@@ -212,6 +233,33 @@ def speed():
     print("  (The brain needs a full set of readings every 20 ms.)")
 
 
+def heading():
+    print("  Part 1: drift. Put the board flat, chip side up, and don't touch it")
+    print("  or the desk for 5 minutes. (The real chip should drift < 1 degree.)")
+    ask("Enter to start.")
+    start = steady_heading()
+    for minute in range(1, 11):
+        time.sleep(29)
+        drift = turned(start, steady_heading())
+        print(f"  {minute * 0.5:4.1f} min: {drift:+6.2f} degrees")
+    print(f"  Drift: {drift / 5:+.2f} degrees per minute")
+
+    print("\n  Part 2: turns. Push one edge of the board against something")
+    print("  straight (a book or the laptop). Each time, lift it, turn it, and push")
+    print("  it back against an edge, so every turn is exactly 90 degrees.")
+    ask("Against the edge, hands off. Enter.")
+    start = steady_heading()
+    for step, expect in (("Turn it 90 degrees LEFT (counter-clockwise), against an edge.", 90),
+                         ("Another 90 LEFT.", 180),
+                         ("Now spin it around 3 full times any way you like, wave it around, "
+                          "tap it, then put it back the way it was after the last step.", 180),
+                         ("Turn it 180 back to where it started.", 0)):
+        ask(step + " Enter when it's sitting still.")
+        now = turned(start, steady_heading())
+        print(f"  reads {now:+7.1f} degrees (should be {expect:+4d}),"
+              f" off by {turned(expect, now):+5.1f}")
+
+
 MENU = (
     ("I2C scan", scan),
     ("live view", live),
@@ -222,6 +270,7 @@ MENU = (
     ("through plastic", lambda: distances(
         "Hold the plastic ~5 cm in front of the laser (like inside the ball), then a wall behind.")),
     ("speed", speed),
+    ("heading", heading),
 )
 
 while True:
