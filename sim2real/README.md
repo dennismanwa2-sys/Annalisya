@@ -210,3 +210,34 @@ following random goals): position error at the end 0.22 m = 5% of the distance;
 heading error 14°; the distance itself reads 8% short (`--scale 1.09` fixes
 that, but the heading error dominates). The simulated gyro bias (0.005 rad/s)
 is ~25x the real BNO085's, so the real heading may drift less.
+
+## Mapping, step 3 — a map by touch
+
+```powershell
+python -m scripts.map_room            # furnished 4 x 4 m room (bed, desk, dresser, divider)
+python -m scripts.map_room --empty    # just the walls
+```
+
+1. **Explore** (3 min): roll straight; when the bump sense fires, mark a wall
+   square just past the shell, back up, turn a random amount, go on. Every
+   square rolled through is marked as open floor (5 cm squares).
+2. **Errands**: from the same start, visit 6 random spots twice — without the
+   map (straight at each spot, forgetting every bump) and with it (A* paths that
+   keep 15 cm from known walls, adding new bumps as it goes).
+
+Heading comes from the IMU's own fused heading (the BNO085's "game rotation
+vector", simulated with a random drift up to 1°/min), not from adding up the
+gyro: over 3 minutes of bumping, the gyro-only estimate ended meters off;
+with the fused heading it ends 0.2–0.5 m off.
+
+Reference (furnished room, seeds 0–3, 3 min of exploring each):
+
+| | reached | real hits |
+|---|---|---|
+| without map | 15 / 24 | 152 |
+| with map | 19 / 24 | 39 |
+
+The bump sense felt about as many bumps as really happened (25–35 per run);
+40–79% of the map's wall squares are within 15 cm of a real surface (the rest
+are false alarms or drift). In the empty room, straight lines never hit
+anything, so the map doesn't matter there. Saves `outputs/bump_map.png`.

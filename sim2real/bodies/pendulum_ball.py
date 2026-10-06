@@ -209,6 +209,16 @@ class PendulumBall(Body):
             return self.p.range_max
         return max(hit, self.p.range_min)
 
+    def imu_yaw(self, model, data) -> float:
+        """Which way the IMU faces (radians), like the BNO085's own fused heading
+        (its "game rotation vector"). It isn't part of the brain's input; dead
+        reckoning uses it. The real chip drifts slowly (no magnetometer), so this
+        drifts too, at a random steady rate, plus a little noise."""
+        forward = data.site_xmat[model.site("imu").id].reshape(3, 3)[:, 0]
+        yaw = math.atan2(forward[1], forward[0])
+        drift = getattr(self, "heading_drift", 0.0) * data.time
+        return yaw + drift + np.random.normal(0.0, 0.002)
+
     def privileged(self, model, data) -> dict:
         axle = data.xmat[model.body(SHELL_BODY).id].reshape(3, 3)[:, 1]
         forward = np.cross(axle, [0, 0, 1])
@@ -232,6 +242,8 @@ class PendulumBall(Body):
             "imu_tilt_deg": tuple(u(-6, 6, size=2)),   # real "flat" read ~5 deg off
             # The real laser read 20-30% long before calibration.
             "laser_scale": u(0.75, 1.3),
+            # Fused heading drifts ~0.5 deg/min on the real chip; allow up to 1.
+            "heading_drift": u(-3e-4, 3e-4),   # rad/s
         }
 
     def apply_physics(self, model, physics: dict) -> None:
@@ -269,6 +281,7 @@ class PendulumBall(Body):
         model.actuator_biasprm[steer, 1:3] = [-p.steer_kp * k, -p.steer_kv * k]
 
         self.laser_scale = f("laser_scale", 1.0)
+        self.heading_drift = f("heading_drift", 0.0)
 
         # IMU glued on slightly crooked.
         ax, ay = np.radians(f("imu_tilt_deg", (0.0, 0.0)))

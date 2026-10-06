@@ -6,6 +6,10 @@
     stage 4  + ramps (10, 18, 25 degrees) and surfaces (ice, carpet)
 
 Each stage contains everything from the stages before it.
+
+furniture=True (stages 2+) adds fixed furniture that blocks straight paths, like
+a dorm room: a bed, a desk, a dresser and a divider. It's for testing maps, not
+for training.
 """
 
 import math
@@ -25,6 +29,13 @@ OBJECTS = {
     "medium_box": ("box", "0.06 0.06 0.06", 0.5, ".3 .5 .9 1"),
     "heavy_box": ("box", "0.1 0.1 0.1", 5.0, ".8 .3 .3 1"),
     "can": ("cylinder", "0.04 0.06", 0.2, ".9 .8 .2 1"),
+}
+# name: (center x, y, half-size x, y) of fixed furniture (all 30 cm tall)
+FURNITURE = {
+    "bed": (1.45, 0.6, 0.55, 0.45),
+    "desk": (-1.5, 1.2, 0.5, 0.3),
+    "dresser": (0.6, -1.5, 0.3, 0.25),
+    "divider": (-0.5, -0.7, 0.7, 0.03),
 }
 # (start x, start y, direction it rises toward in degrees, slope in degrees)
 RAMPS = [(0.8, 0.9, 0, 10), (-0.9, 0.5, 90, 18), (0.3, -1.0, 180, 25)]
@@ -72,6 +83,7 @@ class StageWorld:
     # near walls and objects more often, which goals like "stop 30 cm from what's
     # in front" need.
     random_start: bool = False
+    furniture: bool = False
 
     def build(self, body: Body) -> mujoco.MjModel:
         parts = body.xml()
@@ -85,6 +97,10 @@ class StageWorld:
                                     ("west", f"{-HALF - t} 0 {h}", f"{t} {HALF} {h}")]:
                 extras.append(f'<geom name="wall_{name}" type="box" pos="{pos}" '
                               f'size="{size}" rgba=".55 .55 .6 1"/>')
+        if self.furniture and self.stage >= 2:
+            for name, (x, y, hx, hy) in FURNITURE.items():
+                extras.append(f'<geom name="{name}" type="box" pos="{x} {y} 0.15" '
+                              f'size="{hx} {hy} 0.15" rgba=".6 .45 .3 1"/>')
         if self.stage >= 3:
             for name, (shape, size, mass, rgba) in OBJECTS.items():
                 extras.append(f'<body name="{name}" pos="0 0 0.2"><freejoint/>'
