@@ -30,6 +30,8 @@ scripts/evaluate_goals.py goal brains vs. random, incl. goals never practiced
 scripts/watch_goals.py    give a goal brain orders with the keyboard
 tasks/sensor_goals.py     speed / turn / distance-ahead / tilt goals and their rewards
 brain/her.py              replay memory with hindsight (misses become lessons)
+brain/bump.py             learned bump sense: "am I pressed against something?"
+scripts/train_bump.py     train + test the bump sense (~5 min)
 hardware/code.py          CircuitPython sensor bring-up + experiments (Feather ESP32-S3)
 scripts/train_curious.py  Phases 4-5A: curiosity through the curriculum
                           (--reward disagreement/none/random/error, --max-stage)
@@ -164,3 +166,19 @@ turn 85%, still 99%) but approach fell to 5%. A brain retrained in it did no
 better (speed 89%, turn 85%, still 100%, approach 0%, new goals 27% vs 44%),
 so the original stays the reference. Plan for the real ball: the learned brain
 for speed/turn/still, and a simple hand-written reflex for approach.
+
+## Without the laser: feeling for walls
+
+The real VL53L0X can't see through the hamster-ball shell (it reads the shell
+itself), so the ball runs without it (`--no-laser`) and finds walls by touch.
+Raw accelerometer jolts can't tell a gentle wall touch from the pendulum's own
+swinging, so a small network learns "touching something" from the simulation:
+
+```powershell
+python -m scripts.train_bump
+python -m scripts.train_goals --no-laser --name goals_nolaser
+```
+
+Reference (40 unseen episodes): at threshold 0.5 it's right 86% of the time it
+says "bump", catches 78% of all contacts and 96% of solid ones (0.2 s+), with
+~3 false alarms per minute.
