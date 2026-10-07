@@ -22,6 +22,7 @@ Wiring: Feather STEMMA QT port -> BNO085 -> VL53L0X (daisy-chained QT cables).
 | `mlp.py` | runs the trained networks with ulab |
 | `brain/` | the trained brain and bump sense (`python -m scripts.export_brain`) |
 | `robot.py` | the real ball: sensors -> brain -> motor and servo. Pins and direction settings at the top |
+| `remote.py` | driving over WiFi (option 13; starts by itself on battery) |
 
 Option 11 checks the motor driver, servo and encoder (and tells you which
 `*_SIGN` setting to flip); option 12 lets the brain drive while you type goals.
@@ -31,3 +32,16 @@ check it behaves exactly like the brain did in training.
 Wiring (needs the Feather's headers soldered): encoder A -> D5, B -> D6,
 encoder power 3V and GND; servo signal -> D9; motor driver on the STEMMA QT
 chain, motor wires on its A terminals.
+
+## Driving over WiFi (no cable)
+
+On battery the Feather skips the menu and makes a WiFi network **BallRobot**
+(password **rollball**). Connect the laptop to it, then from the sim2real folder:
+
+    python -m scripts.remote
+
+Keys: w/s faster/slower, a/d left/right, x stop, space motors off, q quit.
+Every drive is saved to `real_logs/` (one row per 20 ms: exactly what the brain
+saw and did). Safety: no signal for 1 s -> it stops; 3 s -> motors off; a felt
+bump -> it stops. Battery voltage shows if you run `circup install adafruit_max1704x`.
+To try it plugged in, use option 13 (the laptop still joins BallRobot).

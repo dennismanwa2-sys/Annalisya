@@ -14,10 +14,13 @@ Thonny's Shell:
   10 brain speed      run the trained brain and bump sense: right answers? fast enough?
   11 motor check      motor driver, servo and encoder: found? which way? how fast?
   12 drive            the trained brain drives the ball; you give goals by typing
+  13 wifi drive       the same, from the laptop over WiFi (scripts/remote.py)
+
+On battery (no USB data connection) it skips the menu and starts 13 by itself.
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib,
 for 10-12: mlp.py and the brain folder (from scripts/export_brain.py), and for
-11-12: robot.py (settings for your build are at its top).
+11-13: robot.py (settings for your build are at its top), and for 13: remote.py.
 """
 
 import json
@@ -458,6 +461,23 @@ def drive():
         print(f"  Stopped. Bumps felt: {bumps}. Steps over 20 ms: {slow_steps}.")
 
 
+def battery_reader():
+    """The Feather's battery gauge (MAX17048), or None if its library is missing
+    (circup install adafruit_max1704x)."""
+    try:
+        import adafruit_max1704x
+        gauge = adafruit_max1704x.MAX17048(i2c)
+        return lambda: gauge.cell_voltage
+    except Exception:
+        return None
+
+
+def wifi_drive():
+    import remote
+    import robot
+    remote.serve(robot.FeatherHardware(i2c, imu(), need_motor=False), battery_reader())
+
+
 MENU = (
     ("I2C scan", scan),
     ("live view", live),
@@ -473,7 +493,13 @@ MENU = (
     ("brain speed", brain_speed),
     ("motor check", motor_check),
     ("drive", drive),
+    ("wifi drive", wifi_drive),
 )
+
+import supervisor  # noqa: E402
+
+if not supervisor.runtime.usb_connected:  # on battery: no one to read the menu
+    wifi_drive()
 
 while True:
     print("\n=== Ball sensor tests ===")
