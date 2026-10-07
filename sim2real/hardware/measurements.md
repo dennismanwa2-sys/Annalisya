@@ -95,3 +95,17 @@ Answers match PyTorch (motor commands within 0.000001). One full step (read
 + brain + bump sense) = 14.8 ms of the 20 ms budget: the ball can think on its
 own, with ulab. Headroom ~5 ms for the motor driver and servo; if needed, the
 bump sense can run every other step.
+
+## Laser through the closed shell, second try (sensor off-center)
+
+Sensor inside the snapped ball, through the door, on a hand-held pencil;
+beam beside the seam, away from vents.
+
+- At the ball's center: 0.20-0.29 m with the wall ~39 cm away. Jumpy and
+  short: the shell's reflection mixes in (the beam hits the shell head-on).
+- 4-5 cm **below** center, pointing level: 0.37-0.41 m with the wall ~39 cm
+  away, steady. At ~1 m, some readings of ~1 m (hand-held, hard to keep steady).
+- So, unlike the first test (always ~12 cm with the sensor against the shell),
+  below center the laser seems to see the wall: the beam meets the curved
+  shell at a slant, so the reflection misses the sensor. Not yet proven with a
+  fixed mount. Re-test once the frame is printed, with the sensor screwed in.
