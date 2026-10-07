@@ -1,0 +1,332 @@
+"""The ball's insides, as 3D-printable parts (first draft, standard part sizes).
+
+Run from the sim2real folder:
+    python -m scripts.make_frame
+
+Writes hardware/print/: yoke.stl, pendulum.stl, motor_hub.stl, door_hub.stl,
+and frame_preview.png. It also checks that every part fits inside the ball and
+that the pendulum can swing +/-35 degrees without hitting anything.
+
+Coordinates (mm), origin at the ball's center, matching the simulation:
+    x forward (the way it rolls), y toward the DOOR (the axle), z up.
+
+How it works (same as bodies/pendulum_ball.py):
+  - motor_hub is glued inside the shell at the pole opposite the door; the N20
+    motor's shaft plugs into it. door_hub is glued inside the door lid and holds
+    a 693ZZ bearing. The axle is the line between them.
+  - yoke hangs on that axle: it holds the motor (whose shaft turns the shell),
+    a dowel pin into the door bearing, the steering servo, the Feather (USB-C
+    facing the door, so you can charge and update code with the lid off) and
+    the motor driver.
+  - pendulum hangs from the servo's horn in front and a pin + bearing behind,
+    so the servo only has to turn it, not carry it. It holds the battery, the
+    BNO085 (flat, x arrow forward), the laser (low, beside the seam) and
+    24 quarters of ballast. Steering = the servo swinging it left/right.
+
+Everything marked MEASURE is a standard size that should be checked with
+calipers (or set from the fit-test card) before printing.
+"""
+
+from pathlib import Path
+
+import numpy as np
+from manifold3d import CrossSection, Manifold
+
+OUT = Path("hardware/print")
+
+# ---- the ball ----
+SHELL_INNER_R = 88.0        # 176 mm inside diameter
+CLEAR_R = 83.0              # everything that moves stays inside this
+
+# ---- fits (from the fit-test card) ----
+BEARING_PRESS = 8.1         # 693ZZ outer, press fit            MEASURE: fit test row 1
+PIN_PRESS = 3.0             # 3 mm dowel pin, press fit         MEASURE: fit test row 2
+SHAFT_EXTRA = 0.1           # N20 D-shaft hole oversize         MEASURE: fit test row 3
+M2_TAP = 1.9                # servo screws bite into this       MEASURE: fit test row 5
+SERVO_TOL = 0.2             # servo pocket oversize             MEASURE: fit test pockets
+MOTOR_TOL = 0.3
+
+# ---- parts (standard sizes) ----
+SERVO_L, SERVO_W = 22.8, 12.2     # MG90S body                  MEASURE
+SERVO_SHAFT_FROM_END = 5.9        # shaft center to near end    MEASURE
+SERVO_TAB_TO_BASE = 15.9          # tab underside to bottom     MEASURE
+SERVO_TAB_TO_HORN = 16.0          # tab underside to horn face  MEASURE (horn on)
+SERVO_HOLE_SPACING = 27.8         # tab screw holes             MEASURE
+HORN_LEN, HORN_W = 35.0, 6.5      # double-arm horn             MEASURE
+MOTOR_W, MOTOR_H = 12.0, 10.0     # N20 gearbox/can             MEASURE
+MOTOR_LEN = 34.0                  # gearbox + motor + encoder   MEASURE
+SHAFT_D, SHAFT_FLAT = 3.0, 2.5    # N20 D-shaft                 MEASURE
+SHAFT_LEN = 10.0                  #                             MEASURE
+COIN_D, COINS_PER_WELL = 24.26 + 0.5, 6   # US quarters (5.67 g, 1.75 mm)
+FEATHER = (50.8, 22.9)            # Adafruit Feather ESP32-S3
+DRIVER = (25.4, 25.4)             # SparkFun Qwiic motor driver
+BATTERY = (60.0, 36.0, 7.5)       # Adafruit 2011, 2000 mAh     MEASURE
+BNO = (25.4, 17.8)                # Adafruit BNO085
+LASER = (25.4, 17.8)              # Adafruit VL53L0X
+LASER_Y, LASER_Z = 15.0, -45.0    # beside the seam, ~4.5 cm below center (your test)
+
+# ---- layout (derived) ----
+TAB_X = 0.0                               # servo tab underside = spine front face
+HORN_FACE_X = TAB_X + SERVO_TAB_TO_HORN   # pendulum front arm meets the horn here
+SERVO_BASE_X = TAB_X - SERVO_TAB_TO_BASE
+SERVO_Z0 = -SERVO_SHAFT_FROM_END          # servo body z range (shaft on the x axis)
+SERVO_Z1 = SERVO_L - SERVO_SHAFT_FROM_END
+SPINE_X = (-4.0, 0.0)
+GEARBOX_Y = -74.0                         # gearbox face (shaft points to -y)
+MOTOR_HUB_Y = GEARBOX_Y - 2.0             # hub boss face
+DOOR_HUB_Y = 74.0                         # door hub boss face (bearing starts here)
+
+
+# ---------- shape helpers ----------
+def box(x0, x1, y0, y1, z0, z1):
+    return Manifold.cube((x1 - x0, y1 - y0, z1 - z0)).translate((x0, y0, z0))
+
+
+def cyl_x(d, x0, x1, y=0.0, z=0.0, seg=64):
+    return Manifold.cylinder(x1 - x0, d / 2, d / 2, seg).rotate((0, 90, 0)).translate((x0, y, z))
+
+
+def cyl_y(d, y0, y1, x=0.0, z=0.0, seg=64):
+    return Manifold.cylinder(y1 - y0, d / 2, d / 2, seg).rotate((-90, 0, 0)).translate((x, y0, z))
+
+
+def cyl_z(d, z0, z1, x=0.0, y=0.0, seg=64):
+    return Manifold.cylinder(z1 - z0, d / 2, d / 2, seg).translate((x, y, z0))
+
+
+def d_shaft_y(y0, y1):
+    """N20 D-shaft hole along y."""
+    d, flat = SHAFT_D + SHAFT_EXTRA, SHAFT_FLAT + SHAFT_EXTRA
+    shape = CrossSection.circle(d / 2, 64) ^ CrossSection.square((d, flat), True).translate((0, (flat - d) / 2))
+    return Manifold.extrude(shape, y1 - y0).rotate((-90, 0, 0)).translate((0, y0, 0))
+
+
+def union(parts):
+    out = parts[0]
+    for p in parts[1:]:
+        out = out + p
+    return out
+
+
+# ---------- the printed parts ----------
+def yoke():
+    sx0, sx1 = SPINE_X
+    body = union([
+        box(sx0, sx1, -50, 64, -8, 20),            # spine
+        box(sx0, sx1, -12, 12, -12, -8),           # down to the lower servo screw
+        box(sx0, sx1, 12, 64, 20, 33),             # Feather area
+        # motor sleeve, with a lip the gearbox stops against
+        box(-MOTOR_W / 2 - 2.6, MOTOR_W / 2 + 2.6, GEARBOX_Y - 1, GEARBOX_Y + MOTOR_LEN,
+            -MOTOR_H / 2 - 2.6, MOTOR_H / 2 + 2.6),
+        box(-4, 6, 60, 72, -6, 6),                 # door pin block
+        # rear bearing bracket: two walls beside the servo + a plate behind it
+        box(-27, sx0, 7, 10, -8, 8), box(-27, sx0, -10, -7, -8, 8),
+        box(-27, -19, -10, 10, -8, 8),
+    ])
+    holes = [
+        # motor pocket (open at the encoder end) and shaft hole through the lip
+        box(-(MOTOR_W + MOTOR_TOL) / 2, (MOTOR_W + MOTOR_TOL) / 2, GEARBOX_Y,
+            GEARBOX_Y + MOTOR_LEN + 5, -(MOTOR_H + MOTOR_TOL) / 2, (MOTOR_H + MOTOR_TOL) / 2),
+        cyl_y(6.5, GEARBOX_Y - 2, GEARBOX_Y + 1),
+        # servo pocket through the spine and its two tab screw holes
+        box(SERVO_BASE_X - 1, sx1 + 1, -(SERVO_W + SERVO_TOL) / 2, (SERVO_W + SERVO_TOL) / 2,
+            SERVO_Z0 - SERVO_TOL / 2, SERVO_Z1 + SERVO_TOL / 2),
+        cyl_x(M2_TAP, sx0 - 1, sx1 + 1, 0, (SERVO_Z0 + SERVO_Z1) / 2 - SERVO_HOLE_SPACING / 2),
+        cyl_x(M2_TAP, sx0 - 1, sx1 + 1, 0, (SERVO_Z0 + SERVO_Z1) / 2 + SERVO_HOLE_SPACING / 2),
+        # pins: door pin (pressed 10 mm, sticks out 10 toward the door bearing) and
+        # the rear steering pin (pushed in from behind, through the pendulum's bearing)
+        cyl_y(PIN_PRESS, 62, 73),
+        cyl_x(PIN_PRESS, -28, -19),
+        # zip-tie slots for the Feather and the motor driver (3 x 1.5 mm)
+        box(sx0 - 1, sx1 + 1, 30, 33, 6, 7.5), box(sx0 - 1, sx1 + 1, 30, 33, 32, 34),
+        box(sx0 - 1, sx1 + 1, -27, -24, -9, -7.5), box(sx0 - 1, sx1 + 1, -27, -24, 19.5, 21),
+    ]
+    return body - union(holes)
+
+
+def pendulum():
+    body = union([
+        box(-33, 31, -27, 27, -68, -55),                     # ballast base
+        box(-35, 32, -23, 23, -37, -35),                     # deck (BNO085 on top)
+        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -10, 10, -37, HORN_LEN / 2 + 1.5),  # front arm
+        box(-35, -31, -10, 10, -37, 7),                      # rear arm (bearing)
+        # corner pillars between base and deck (battery slides in between)
+        box(-33, -30, 20, 23, -55, -37), box(-33, -30, -23, -20, -55, -37),
+        box(28, 31, 20, 23, -55, -37), box(28, 31, -23, -20, -55, -37),
+        box(-30, 28, -23, -20, -55, -50),                    # battery back stop
+        box(31, 33, LASER_Y - 14, LASER_Y + 14, -57, -35),   # laser plate (front)
+    ])
+    wells = [cyl_z(COIN_D, -55 - COINS_PER_WELL * 1.75 - 0.5, -54, x, y)
+             for x in (-17, 14) for y in (-13.2, 13.2)]
+    holes = wells + [
+        # horn: recess for its arms, a hole for the hub/screwdriver, pilot holes
+        box(HORN_FACE_X - 2, HORN_FACE_X, -HORN_W / 2, HORN_W / 2, -HORN_LEN / 2, HORN_LEN / 2),
+        cyl_x(7.5, HORN_FACE_X - 2, HORN_FACE_X + 3),
+        *[cyl_x(1.5, HORN_FACE_X - 2, HORN_FACE_X + 3, 0, z) for z in (-13.5, -10, 10, 13.5)],
+        cyl_x(BEARING_PRESS, -36, -30),                      # rear bearing
+        # zip-tie slots to hold the battery down
+        box(-12, -9, -24, 24, -38, -34), box(12, 15, -24, 24, -38, -34),
+    ]
+    return body - union(holes)
+
+
+def hub(door):
+    """Glued inside the shell at a pole: a pad shaped like the shell + a boss."""
+    s = 1 if door else -1
+    shell = Manifold.sphere(SHELL_INNER_R, 256)
+    pad = cyl_y(26, min(s * 84, s * 92), max(s * 84, s * 92)) ^ shell
+    if door:
+        boss = cyl_y(14, DOOR_HUB_Y, 84)
+        holes = cyl_y(BEARING_PRESS, DOOR_HUB_Y - 1, DOOR_HUB_Y + 4) + cyl_y(4.5, DOOR_HUB_Y + 4, 86)
+    else:
+        boss = cyl_y(10, -84, MOTOR_HUB_Y)
+        holes = d_shaft_y(MOTOR_HUB_Y - SHAFT_LEN + 1, MOTOR_HUB_Y + 1)
+    return (pad + boss) - holes
+
+
+# ---------- the bought parts (for the preview and the clash check) ----------
+def yoke_parts():
+    sx0, sx1 = SPINE_X
+    return {
+        "servo": box(SERVO_BASE_X, TAB_X + 10.8, -SERVO_W / 2, SERVO_W / 2, SERVO_Z0, SERVO_Z1)
+                 + box(TAB_X, TAB_X + 2.5, -2.5, 2.5, (SERVO_Z0 + SERVO_Z1) / 2 - 16.1,
+                       (SERVO_Z0 + SERVO_Z1) / 2 + 16.1)
+                 + cyl_x(5, TAB_X + 10.8, HORN_FACE_X - 2),
+        "motor": box(-MOTOR_W / 2, MOTOR_W / 2, GEARBOX_Y, GEARBOX_Y + MOTOR_LEN, -MOTOR_H / 2, MOTOR_H / 2),
+        # Feather taped flat on the spine's back, pins up, jumper plugs on them
+        "feather + plugs": box(sx0 - 19, sx0, 13, 13 + FEATHER[0], 20 - FEATHER[1] / 2, 20 + FEATHER[1] / 2),
+        "motor driver": box(sx0 - 9, sx0, -38, -38 + DRIVER[0], -6, -6 + DRIVER[1]),
+        "door pin": cyl_y(3, 62, 82),
+        "steer pin": cyl_x(3, -39, -19),
+    }
+
+
+def pendulum_parts():
+    return {
+        "battery": box(-30, 28, -BATTERY[1] / 2, BATTERY[1] / 2, -55, -55 + BATTERY[2]),
+        "quarters": union([cyl_z(24.26, -54.5 - COINS_PER_WELL * 1.75, -54.5, x, y)
+                           for x in (-17, 14) for y in (-13.2, 13.2)]),
+        "BNO085": box(-2 - BNO[0] / 2, -2 + BNO[0] / 2, -BNO[1] / 2, BNO[1] / 2, -35, -32),
+        "laser": box(33, 36, LASER_Y - LASER[0] / 2, LASER_Y + LASER[0] / 2,
+                     LASER_Z - LASER[1] / 2, LASER_Z + LASER[1] / 2),
+        "horn": box(HORN_FACE_X - 2, HORN_FACE_X, -HORN_W / 2, HORN_W / 2, -HORN_LEN / 2, HORN_LEN / 2),
+        "rear bearing": cyl_x(8, -35, -31) - cyl_x(3.05, -36, -30),
+    }
+
+
+def door_bearing():
+    return cyl_y(8, DOOR_HUB_Y, DOOR_HUB_Y + 4) - cyl_y(3.05, DOOR_HUB_Y - 1, DOOR_HUB_Y + 5)
+
+
+def motor_shaft():
+    """Turns with the shell (it's in the hub), so it's not checked against 83 mm."""
+    return cyl_y(SHAFT_D, GEARBOX_Y - SHAFT_LEN, GEARBOX_Y)
+
+
+# ---------- checks ----------
+def farthest(m):
+    v = np.asarray(m.to_mesh().vert_properties)[:, :3]
+    return float(np.linalg.norm(v, axis=1).max())
+
+
+def check(parts):
+    ok = True
+    print("Fits inside the ball (moving parts within %.0f mm of the center):" % CLEAR_R)
+    for name in ("yoke", "pendulum"):
+        r = farthest(parts[name])
+        ok &= r <= CLEAR_R
+        print(f"  {name:10} reaches {r:5.1f} mm {'ok' if r <= CLEAR_R else 'TOO FAR'}")
+    for name, m in {**yoke_parts(), **pendulum_parts()}.items():
+        r = farthest(m)
+        ok &= r <= CLEAR_R
+        if r > CLEAR_R:
+            print(f"  {name:10} reaches {r:5.1f} mm TOO FAR")
+    still = union([parts["yoke"]] + list(yoke_parts().values()))
+    swinging = union([parts["pendulum"]] + list(pendulum_parts().values()))
+    worst = 0.0
+    for angle in range(-35, 36, 5):
+        clash = (swinging.rotate((angle, 0, 0)) ^ still).volume()
+        worst = max(worst, clash)
+    ok &= worst < 1.0
+    print(f"Steering swing +/-35 degrees: largest overlap with the yoke {worst:.1f} mm^3 "
+          f"{'(no collision)' if worst < 1.0 else 'COLLISION'}")
+    return ok
+
+
+# ---------- output ----------
+def save_stl(m, path, lay_flat=None):
+    if lay_flat:
+        m = m.rotate(lay_flat)
+    lo = np.asarray(m.to_mesh().vert_properties)[:, :3].min(axis=0)
+    m = m.translate((-lo[0], -lo[1], -lo[2]))  # on the print bed
+    mesh = m.to_mesh()
+    v = np.asarray(mesh.vert_properties)[:, :3][np.asarray(mesh.tri_verts)]
+    rec = np.zeros(len(v), dtype=[("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    rec["n"] = n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-12)
+    rec["v"] = v
+    with open(path, "wb") as f:
+        f.write(path.stem.encode().ljust(80, b" "))
+        f.write(np.uint32(len(v)).tobytes())
+        f.write(rec.tobytes())
+
+
+def preview(parts, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PolyCollection
+    colors = {"yoke": "#4a7fd6", "pendulum": "#e8a33d", "motor_hub": "#8a8a8a", "door_hub": "#8a8a8a"}
+    bought = {**yoke_parts(), **pendulum_parts(), "door bearing": door_bearing(),
+              "motor shaft": motor_shaft()}
+    views = [("Side view (looking from the door, +y)", (0, 2), "x forward", "z up"),
+             ("Front view (looking back, -x)", (1, 2), "y toward door", "z up"),
+             ("Top view", (0, 1), "x forward", "y toward door")]
+    fig, axes = plt.subplots(1, 3, figsize=(18, 6.5))
+    for ax, (title, (i, j), xl, yl) in zip(axes, views):
+        ax.add_patch(plt.Circle((0, 0), SHELL_INNER_R, fill=False, color="#7fb7e6", lw=2))
+        ax.add_patch(plt.Circle((0, 0), CLEAR_R, fill=False, color="#7fb7e6", lw=0.8, ls="--"))
+        for name, m in list(bought.items()):
+            tri = _tris(m)
+            ax.add_collection(PolyCollection(tri[:, :, [i, j]], facecolor="#555555",
+                                             edgecolor="none", alpha=0.35))
+        for name, m in parts.items():
+            tri = _tris(m)
+            ax.add_collection(PolyCollection(tri[:, :, [i, j]], facecolor=colors[name],
+                                             edgecolor="none", alpha=0.55))
+        ax.set_xlim(-95, 95)
+        ax.set_ylim(-95, 95)
+        ax.set_aspect("equal")
+        ax.set_title(title)
+        ax.set_xlabel(xl + " (mm)")
+        ax.set_ylabel(yl + " (mm)")
+        ax.grid(alpha=0.2)
+    fig.suptitle("Ball frame draft: blue = yoke (on the axle), orange = pendulum (steers), "
+                 "gray = hubs and bought parts; light blue circle = shell, dashed = 5 mm clearance")
+    fig.tight_layout()
+    fig.savefig(path, dpi=90)
+
+
+def _tris(m):
+    mesh = m.to_mesh()
+    return np.asarray(mesh.vert_properties)[:, :3][np.asarray(mesh.tri_verts)]
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    parts = {"yoke": yoke(), "pendulum": pendulum(), "motor_hub": hub(False), "door_hub": hub(True)}
+    ok = check(parts)
+    # Print orientations: yoke and pendulum as assembled (z up); hubs boss-down.
+    save_stl(parts["yoke"], OUT / "yoke.stl")
+    save_stl(parts["pendulum"], OUT / "pendulum.stl")
+    save_stl(parts["motor_hub"], OUT / "motor_hub.stl", lay_flat=(90, 0, 0))
+    save_stl(parts["door_hub"], OUT / "door_hub.stl", lay_flat=(-90, 0, 0))
+    preview(parts, OUT / "frame_preview.png")
+    print("Plastic (solid volume, before infill):")
+    for name, m in parts.items():
+        print(f"  {name:10} {m.volume() / 1000:5.1f} cm^3")
+    print(f"Saved the STLs and frame_preview.png in {OUT}" + ("" if ok else "  -- FIX THE PROBLEMS ABOVE"))
+
+
+if __name__ == "__main__":
+    main()

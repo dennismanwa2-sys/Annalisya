@@ -1,0 +1,32 @@
+# Printing the ball's insides
+
+Made by `python -m scripts.make_frame` (sizes at the top of that file; the ones
+marked MEASURE get checked with calipers / the fit-test card first).
+`frame_preview.png` shows how it all sits in the ball.
+
+| file | what | print |
+|---|---|---|
+| `fit_test.stl` | print this FIRST: tells us how tight your printer makes holes | flat, no supports, ~40 min |
+| `yoke.stl` | hangs on the axle: motor, servo, Feather, motor driver, door pin | as is, supports on, ~2 h |
+| `pendulum.stl` | hangs from the servo: battery, BNO085, laser, 24 quarters | as is, supports on, ~3 h |
+| `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | as is, no supports |
+| `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | as is, no supports |
+
+PrusaSlicer: PLA, 0.2 mm layers, 20% infill, 3 perimeters (walls) so the pin
+and bearing holes are solid.
+
+## Assembly order (once printed)
+1. Press a dowel pin into the yoke's door-pin block (10 mm in). Press one 693ZZ
+   bearing into `door_hub` and one into the pendulum's rear arm.
+2. Slide the motor into the yoke's sleeve (encoder end last) until the gearbox
+   stops at the lip. Push `motor_hub` onto the D-shaft.
+3. Servo into the yoke's pocket from the front, two tab screws.
+4. Pendulum: screw the double-arm horn into its recess (vertical), put it on the
+   servo's spline with the servo centered, then push the second dowel pin in from
+   behind, through the rear bearing, into the yoke.
+5. Tape the Feather (pins up, USB-C toward the door) and the motor driver on the
+   back of the yoke; zip-tie them. BNO085 flat on the pendulum deck, x arrow
+   forward; laser on the front plate; battery in the bay; quarters in the wells.
+6. Into the open ball halves: epoxy `motor_hub` on the center dot opposite the
+   door and `door_hub` on the lid's center dot, with the frame in place so they
+   line up. Let it cure 24 h, then snap the halves shut.
