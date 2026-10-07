@@ -109,3 +109,10 @@ beam beside the seam, away from vents.
   below center the laser seems to see the wall: the beam meets the curved
   shell at a slant, so the reflection misses the sensor. Not yet proven with a
   fixed mount. Re-test once the frame is printed, with the sensor screwed in.
+
+## Motor driver (code.py option 11, before the motor arrived)
+
+SparkFun Qwiic Motor Driver on the STEMMA QT chain: shows up at 0x5D,
+answers with ID 0xA9, reports ready and accepts the enable and drive commands
+(robot.py talks to it directly over I2C). No motor, servo or encoder attached
+yet, so the speeds read 0.

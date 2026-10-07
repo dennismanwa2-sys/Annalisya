@@ -36,6 +36,7 @@ KNOWN_CHIPS = {
     0x4B: "BNO085 motion sensor (other address)",
     0x36: "battery monitor (built into the Feather)",
     0x0B: "battery monitor (built into the Feather)",
+    0x5D: "SparkFun Qwiic motor driver",
 }
 
 i2c = busio.I2C(board.SCL, board.SDA, frequency=400_000)
