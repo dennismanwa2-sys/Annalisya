@@ -43,8 +43,11 @@ def open_network(log):
     return sock
 
 
-def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_folder="brain"):
-    """Run until Ctrl+C (or `seconds`). battery: a function returning volts."""
+def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_folder="brain",
+          light=None):
+    """Run until Ctrl+C (or `seconds`). battery: a function returning volts.
+    light: a function taking a color name, for the Feather's status light."""
+    light = light or (lambda color: None)
     if sock is None:
         sock = open_network(log)
     sock.settimeout(0)  # never wait for messages
@@ -58,6 +61,7 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
     records = []
     start = last = time.monotonic_ns()
     log("  Waiting for the laptop (scripts/remote.py). Ctrl+C to stop.")
+    light("green")
     try:
         while seconds is None or time.monotonic_ns() - start < seconds * 1e9:
             now = time.monotonic_ns()
@@ -74,8 +78,9 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
                     msg = json.loads(str(bytes(buf[:n]), "utf-8"))
                 except ValueError:
                     continue
-                if peer is None:
+                if peer is None or (now - last_heard) / 1e9 > LINK_OFF_S:
                     log("  Laptop connected:", addr)
+                    light("blue")
                 peer, last_heard = addr, now
                 if msg.get("stop"):
                     if active:
@@ -95,6 +100,7 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
             if quiet > LINK_OFF_S and active:
                 hardware.stop()
                 active = False
+                light("green")
 
             # 3. Think and act (or just watch, when not driving).
             if active:

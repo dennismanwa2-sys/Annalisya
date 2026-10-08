@@ -472,10 +472,49 @@ def battery_reader():
         return None
 
 
+COLORS = {"off": (0, 0, 0), "yellow": (40, 25, 0), "green": (0, 40, 0),
+          "blue": (0, 0, 50), "red": (60, 0, 0)}
+
+
+def status_light():
+    """The Feather's built-in colored light, without any library."""
+    import digitalio
+    import neopixel_write
+    if hasattr(board, "NEOPIXEL_POWER"):
+        power = digitalio.DigitalInOut(board.NEOPIXEL_POWER)
+        power.switch_to_output(True)
+        sensors["light_power"] = power
+    pixel = digitalio.DigitalInOut(board.NEOPIXEL)
+    pixel.switch_to_output()
+    sensors["light"] = pixel
+
+    def show(color):
+        r, g, b = COLORS[color]
+        neopixel_write.neopixel_write(pixel, bytearray([g, r, b]))
+    return show
+
+
 def wifi_drive():
+    """Status light: yellow = starting, green = WiFi up (waiting for the laptop),
+    blue = laptop connected, blinking red = something went wrong."""
     import remote
     import robot
-    remote.serve(robot.FeatherHardware(i2c, imu(), need_motor=False), battery_reader())
+    try:
+        light = status_light()
+    except Exception:
+        light = lambda color: None  # noqa: E731
+    light("yellow")
+    try:
+        remote.serve(robot.FeatherHardware(i2c, imu(), need_motor=False), battery_reader(),
+                     light=light)
+    except Exception as error:
+        print("  Error:", error)
+        for _ in range(30):  # blink red for a minute, then give up
+            light("red")
+            time.sleep(1)
+            light("off")
+            time.sleep(1)
+        raise
 
 
 MENU = (
