@@ -116,3 +116,16 @@ SparkFun Qwiic Motor Driver on the STEMMA QT chain: shows up at 0x5D,
 answers with ID 0xA9, reports ready and accepts the enable and drive commands
 (robot.py talks to it directly over I2C). No motor, servo or encoder attached
 yet, so the speeds read 0.
+
+## WiFi driving test (battery, no motor yet)
+
+- BallRobot network + scripts/remote.py: 935-940 steps per run, 0 packets lost,
+  battery gauge 3.93-3.94 V.
+- Reading the BNO085: Adafruit library 11.5-12.2 ms per read (3 I2C exchanges
+  per message); hardware/bno_fast.py 1.1 ms (2 exchanges), 1-read mode 4.4 ms.
+  Gravity from the fast reader: 9.66 m/s^2.
+- Slowest step in a 5-step window: 47.7 ms with the library, 21.9 ms with the
+  fast reader (typical steps much shorter; the occasional slow one comes from
+  WiFi sends / battery reads).
+- BNO085 reports set to every 20 ms: every 10 ms (4 reports) flooded I2C and
+  froze the loop for seconds.
