@@ -2,7 +2,7 @@
 
     python -m scripts.referee path\\to\\video.mov
     python -m scripts.referee video.mov --start 3 --end 40    (only that part, in seconds)
-    python -m scripts.referee video.mov --measure            (set the scale by clicking a tape)
+    python -m scripts.referee video.mov --measure            (set the scale by clicking a tape: do this)
 
 Filming: phone pointing straight down from ~1.5 m (stand on a chair, or tape it
 to something), held still, whole path in view, plain floor. Start filming a
@@ -68,11 +68,24 @@ def steady(frames):
     warp = np.eye(2, 3, dtype=np.float32)
     criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 50, 1e-4)
     out, moved = [], []
+    limit = ref.shape[1] * 0.06  # a phone held still moves a few pixels, not this much
+    h_s, w_s = ref.shape
+
+    def mismatch(img, m):
+        moved_img = cv2.warpAffine(img, m, (w_s, h_s), flags=cv2.INTER_LINEAR + cv2.WARP_INVERSE_MAP,
+                                   borderMode=cv2.BORDER_REPLICATE)
+        return float(np.mean(np.abs(moved_img - ref)))
+    still = np.eye(2, 3, dtype=np.float32)
     for f in frames:
+        img = small(f)
         try:
-            _, warp = cv2.findTransformECC(ref, small(f), warp, cv2.MOTION_EUCLIDEAN, criteria, None, 5)
+            _, new = cv2.findTransformECC(ref, img, warp.copy(), cv2.MOTION_EUCLIDEAN, criteria, None, 5)
         except cv2.error:
-            pass  # keep the last alignment
+            new = warp
+        # Keep an alignment only if it's believable and really matches better: floors
+        # with repeating lines (tiles, boards) can make it slide along them.
+        candidates = [still] + ([new] if np.hypot(*new[:, 2]) < limit and abs(new[0, 1]) < 0.05 else [])
+        warp = min(candidates, key=lambda m: mismatch(img, m))
         full = warp.copy()
         full[:, 2] *= 4  # back to full-size pixels
         moved.append(float(np.hypot(*full[:, 2])))
@@ -108,14 +121,17 @@ def find_ball(frame, floor, last, max_jump):
         (cx, cy), r = cv2.minEnclosingCircle(c)
         if r < 6 or r > frame.shape[1] * 0.2:
             continue
-        filled = np.zeros(mask.shape, np.uint8)
-        cv2.drawContours(filled, [c], -1, 1, -1)
-        area = float(filled.sum())
+        area = cv2.contourArea(c)
         if area / (np.pi * r * r) < 0.35:  # long thin things (a shadow edge, a line) aren't the ball
             continue
-        # Center = the middle of the biggest circle inside the blob (ignores a shadow's tail).
+        # Center = the middle of the biggest circle inside the blob (ignores a shadow's
+        # tail). Computed only in the blob's own box, which is fast.
+        bx, by, bw, bh = cv2.boundingRect(c)
+        filled = np.zeros((bh + 2, bw + 2), np.uint8)
+        cv2.drawContours(filled, [c], -1, 1, -1, offset=(1 - bx, 1 - by))
         dist = cv2.distanceTransform(filled, cv2.DIST_L2, 5)
         y, x = np.unravel_index(int(dist.argmax()), dist.shape)
+        x, y = x + bx - 1, y + by - 1
         radius = float(dist.max())
         if last is not None and np.hypot(x - last[0], y - last[1]) > max_jump:
             continue
@@ -156,10 +172,12 @@ def measure_scale(frame):
 
 
 def smooth(values, n=7):
-    """Moving average that ignores gaps (nan)."""
+    """Moving average that ignores gaps (nan) and never fills one in."""
     out = np.full_like(values, np.nan)
     half = n // 2
     for i in range(len(values)):
+        if np.isnan(values[i]):
+            continue
         window = values[max(0, i - half):i + half + 1]
         window = window[~np.isnan(window)]
         if len(window) >= 2:
@@ -187,22 +205,31 @@ def track(frames, times, fps, px_per_m=None):
     x = np.array([h[0] if h else np.nan for h in found]) / px_per_m
     y = -np.array([h[1] if h else np.nan for h in found]) / px_per_m  # image y points down
     x, y = smooth(x, 9), smooth(y, 9)
+    # Pieces of track: a new piece starts whenever the ball was lost, so speeds and
+    # distances never bridge a gap (the ball may have left the picture and come back).
+    piece = np.cumsum(np.isnan(x))
     # Speed from positions 0.4 s apart (frame-to-frame differences are mostly noise).
     k = max(1, round(fps * 0.4) // 2)
     vx = np.full_like(x, np.nan)
     vy = np.full_like(y, np.nan)
     vx[k:-k] = (x[2 * k:] - x[:-2 * k]) / (times[2 * k:] - times[:-2 * k])
     vy[k:-k] = (y[2 * k:] - y[:-2 * k]) / (times[2 * k:] - times[:-2 * k])
+    broken = np.zeros_like(x, bool)
+    broken[k:-k] = piece[2 * k:] != piece[:-2 * k]
+    vx[broken] = vy[broken] = np.nan
     speed = np.hypot(vx, vy)
     direction = np.unwrap(np.nan_to_num(np.arctan2(vy, vx)))
     # Turning = change of direction over 0.8 s (shorter windows are mostly noise).
     k2 = max(1, round(fps * 0.8) // 2)
     turn = np.full_like(direction, np.nan)
     turn[k2:-k2] = (direction[2 * k2:] - direction[:-2 * k2]) / (times[2 * k2:] - times[:-2 * k2])
+    gap = np.zeros_like(x, bool)
+    gap[k2:-k2] = (piece[2 * k2:] != piece[:-2 * k2]) | np.isnan(speed[2 * k2:]) | np.isnan(speed[:-2 * k2])
+    turn[gap] = np.nan
     turn = smooth(turn, 9)
     turn[speed < 0.05] = np.nan  # direction of motion means nothing when (almost) still
     first = int(np.argmax(~np.isnan(x)))
-    return dict(found=found, px_per_m=px_per_m, x=x - x[first], y=y - y[first],
+    return dict(found=found, px_per_m=px_per_m, piece=piece, x=x - x[first], y=y - y[first],
                 speed=speed, direction=direction, turn=turn)
 
 
@@ -258,6 +285,7 @@ def main():
     parser.add_argument("--start", type=float, default=0.0, help="seconds")
     parser.add_argument("--end", type=float, default=0.0, help="seconds (0 = to the end)")
     parser.add_argument("--measure", action="store_true", help="set the scale with a tape measure")
+    parser.add_argument("--scale", type=float, default=0.0, help="pixels per meter, if known")
     args = parser.parse_args()
 
     frames, times, fps = read_frames(args.video, args.start, args.end)
@@ -265,13 +293,17 @@ def main():
     frames, moved = steady(frames)
     print(f"Steadied the video (the phone moved up to {moved:.0f} pixels"
           + ("; that's a lot: hold it stiller or prop it up" if moved > 40 else "") + ")")
-    px_per_m = measure_scale(frames[0]) if args.measure else None
+    px_per_m = measure_scale(frames[0]) if args.measure else (args.scale or None)
     result = track(frames, times, fps, px_per_m)
     tracked = np.mean([h is not None for h in result["found"]])
     radii = np.array([h[2] for h in result["found"] if h])
     print(f"Ball found in {tracked:.0%} of frames. Scale: {result['px_per_m']:.0f} pixels per meter"
-          + ("" if args.measure else f" (from the ball's size; it varied {radii.std() / radii.mean():.0%})"))
-    dist = np.nansum(np.hypot(np.diff(result["x"]), np.diff(result["y"])))
+          + ("" if args.measure or args.scale else
+             f" -- ROUGH, guessed from the ball's size (it varied {radii.std() / radii.mean():.0%});"
+             " use --measure with a tape on the floor for real numbers"))
+    steps = np.hypot(np.diff(result["x"]), np.diff(result["y"]))
+    steps[np.diff(result["piece"]) != 0] = np.nan  # don't count jumps across gaps
+    dist = np.nansum(steps)
     print(f"Distance rolled: {dist:.2f} m, top speed {np.nanmax(result['speed']):.2f} m/s "
           f"({np.nanmax(result['speed']) / SHELL_RADIUS:.1f} rad/s of shell spin)")
     out = save(result, frames, times, fps, Path(args.video).stem)

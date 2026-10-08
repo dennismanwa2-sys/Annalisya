@@ -5,7 +5,7 @@
 Draws a clear ball (rim, orange pendulum inside, shadow, glare, camera shake
 and noise) rolling along a curve on a wooden floor, runs scripts/referee.py on
 it, and compares with the true path.
-Reference: position ~1.3 cm off, speed ~0.015 m/s off, turning ~0.05 rad/s off.
+Reference: position ~1-2 cm off, speed ~0.02 m/s off, turning ~0.05 rad/s off.
 """
 
 import csv
@@ -41,7 +41,7 @@ def make_video():
         f *= (1 - 0.35 * shadow)[..., None]
         disk = np.zeros((H, W), np.float32)
         cv2.circle(disk, (int(cx), int(cy)), int(r), 1, -1)
-        f = f * (1 - 0.12 * disk[..., None]) + 25 * disk[..., None]          # clear shell: a bit brighter
+        f = f * (1 - 0.12 * disk[..., None]) + 45 * disk[..., None]          # clear shell: shiny, brighter
         cv2.circle(f, (int(cx), int(cy)), int(r), (200, 210, 220), 2)        # rim
         ang = 0.3 * np.sin(3 * t[i])
         box = cv2.boxPoints(((cx + 6 * np.sin(ang), cy), (0.065 * PXM, 0.05 * PXM), np.degrees(ang)))
@@ -57,7 +57,8 @@ def make_video():
 def main():
     OUT.parent.mkdir(exist_ok=True)
     t, tx, ty = make_video()
-    subprocess.run([sys.executable, "-m", "scripts.referee", str(OUT)], check=True)
+    # True scale: 400 px/m drawn, frames shrunk to 960 of 1280 px wide by the referee.
+    subprocess.run([sys.executable, "-m", "scripts.referee", str(OUT), "--scale", "300"], check=True)
     rows = list(csv.DictReader(open(OUT.parent / "fake_roll_track.csv")))
     get = lambda k: np.array([float(r[k]) for r in rows])  # noqa: E731
     x, y, speed, turn = get("x_m"), get("y_m"), get("speed_m_s"), get("turn_rad_s")
