@@ -54,6 +54,7 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
     ball = robot.Robot(hardware, brain_folder)
     buf = bytearray(256)
     peer, last_heard, bump_until = None, -1e18, -1e18
+    connected = False
     speed_goal = turn_goal = 0.0
     active = False
     bumps, tipped, seq, slowest = 0, 0, 0, 0.0
@@ -78,9 +79,10 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
                     msg = json.loads(str(bytes(buf[:n]), "utf-8"))
                 except ValueError:
                     continue
-                if peer is None or (now - last_heard) / 1e9 > LINK_OFF_S:
+                if not connected:
                     log("  Laptop connected:", addr)
                     light("blue")
+                    connected = True
                 peer, last_heard = addr, now
                 if msg.get("stop"):
                     if active:
@@ -97,10 +99,14 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
             quiet = (now - last_heard) / 1e9
             if quiet > LINK_STOP_S or now < bump_until:
                 speed_goal = turn_goal = 0.0
-            if quiet > LINK_OFF_S and active:
-                hardware.stop()
-                active = False
-                light("green")
+            if quiet > LINK_OFF_S:
+                if active:
+                    hardware.stop()
+                    active = False
+                if connected:
+                    log("  Laptop gone.")
+                    light("green")
+                    connected = False
 
             # 3. Think and act (or just watch, when not driving).
             if active:

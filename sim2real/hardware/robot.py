@@ -79,6 +79,8 @@ class FeatherHardware:
 
     def read_imu(self):
         """gravity (pointing UP, as the BNO085 reports it, m/s^2), gyro, accel."""
+        if hasattr(self.imu, "read"):  # the fast reader (bno_fast.py)
+            return self.imu.read()
         return self.imu.gravity, self.imu.gyro, self.imu.acceleration
 
     def encoder_counts(self):

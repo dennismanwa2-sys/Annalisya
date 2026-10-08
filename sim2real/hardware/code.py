@@ -72,6 +72,15 @@ def imu():
     return sensors["imu"]
 
 
+def fast_imu(single_read=False):
+    """The same BNO085, read with bno_fast.py (fewer I2C exchanges per message)."""
+    key = "fast_imu_single" if single_read else "fast_imu"
+    if key not in sensors:
+        from bno_fast import FastBNO
+        sensors[key] = FastBNO(imu(), single_read)
+    return sensors[key]
+
+
 def laser():
     if "laser" not in sensors:
         import adafruit_vl53l0x
@@ -249,7 +258,11 @@ def distances(what):
 def speed():
     imu()
     laser()
-    for name, read, count in (("BNO085", read_imu, 100), ("VL53L0X", read_distance, 30)):
+    fast, single = fast_imu(), fast_imu(single_read=True)
+    for name, read, count in (("BNO085 (library)", read_imu, 100),
+                              ("BNO085 (fast reader)", fast.read, 100),
+                              ("BNO085 (fast, 1 read)", single.read, 100),
+                              ("VL53L0X", read_distance, 30)):
         failed = 0
         start = time.monotonic()
         for _ in range(count):
@@ -260,7 +273,13 @@ def speed():
         ms = (time.monotonic() - start) / count * 1000
         print(f"  {name}: {ms:.1f} ms per reading ({1000 / max(ms, 0.01):.0f} per second),"
               f" {failed} of {count} failed")
-    print("  (The brain needs a full set of readings every 20 ms.)")
+    for name, reader in (("fast reader", fast), ("fast, 1 read", single)):
+        g, w, a = reader.read()
+        size = math.sqrt(sum(v * v for v in g))
+        print(f"  {name}: gravity {size:.2f} m/s^2 (should be ~9.8), gyro "
+              + " ".join(f"{v:+.2f}" for v in w) + f", {reader.packets} messages read")
+    print("  (The brain needs a full set of readings every 20 ms. In the loop, reading")
+    print("  waits 20 ms between calls, so it's a bit slower per call than here.)")
 
 
 def heading():
@@ -360,8 +379,15 @@ def brain_speed():
     rows.append(("brain (plain Python)", ms(actor.forward_plain, x_actor, 5)))
     rows.append(("bump sense (plain Python)", ms(bump.forward_plain, x_bump, 5)))
     try:
-        imu()
-        rows.append(("reading the BNO085", ms(lambda _: read_imu(), None, 100)))
+        reader = fast_imu()
+
+        def read_like_the_loop(_):
+            time.sleep(0.02)  # messages pile up for one step, like in the real loop
+            start = time.monotonic_ns()
+            reader.read()
+            return time.monotonic_ns() - start
+        total = sum(read_like_the_loop(None) for _ in range(50))
+        rows.append(("reading the BNO085 (fast)", total / 50 / 1e6))
     except Exception as error:
         print("  (BNO085 not read:", error, ")")
     for name, t in rows:
@@ -369,14 +395,14 @@ def brain_speed():
     fast = {name: t for name, t in rows}
     path = "ulab" if np is not None else "plain Python"
     total = (fast[f"brain ({path})"] + fast[f"bump sense ({path})"]
-             + fast.get("reading the BNO085", 0))
+             + fast.get("reading the BNO085 (fast)", 0))
     print(f"  One full step (read + brain + bump sense): {total:.1f} ms of the 20 ms budget"
           f" -> {'FITS' if total < 20 else 'TOO SLOW'}")
 
 
 def motor_check():
     import robot
-    hw = robot.FeatherHardware(i2c, imu(), need_motor=False)
+    hw = robot.FeatherHardware(i2c, fast_imu(), need_motor=False)
     print("  Motor driver:", "found" if hw.motor else "NOT FOUND (check its QT cable, run 1)")
     try:
         ask("Servo: watch its arm. Enter to start.")
@@ -418,7 +444,7 @@ def drive():
 
     import robot
     print("  Loading the brain...")
-    ball = robot.Robot(robot.FeatherHardware(i2c, imu()))
+    ball = robot.Robot(robot.FeatherHardware(i2c, fast_imu()))
     print("  Type a letter, then Enter:  w faster   s slower   a left   d right")
     print("                              x stop     q quit     (60 s max)")
     ask("Ball on the floor, room to roll. Enter to start.")
@@ -515,7 +541,7 @@ def wifi_drive():
         light = lambda color: None  # noqa: E731
     light("yellow")
     try:
-        remote.serve(robot.FeatherHardware(i2c, imu(), need_motor=False), battery_reader(),
+        remote.serve(robot.FeatherHardware(i2c, fast_imu(), need_motor=False), battery_reader(),
                      light=light)
     except Exception as error:
         print("  Error:", error)
