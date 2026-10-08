@@ -379,15 +379,19 @@ def brain_speed():
     rows.append(("brain (plain Python)", ms(actor.forward_plain, x_actor, 5)))
     rows.append(("bump sense (plain Python)", ms(bump.forward_plain, x_bump, 5)))
     try:
-        reader = fast_imu()
+        def like_the_loop(reader):
+            total = 0
+            for _ in range(50):
+                time.sleep(0.02)  # messages pile up for one step, like in the real loop
+                start = time.monotonic_ns()
+                reader.read()
+                total += time.monotonic_ns() - start
+            return total / 50 / 1e6
 
-        def read_like_the_loop(_):
-            time.sleep(0.02)  # messages pile up for one step, like in the real loop
-            start = time.monotonic_ns()
-            reader.read()
-            return time.monotonic_ns() - start
-        total = sum(read_like_the_loop(None) for _ in range(50))
-        rows.append(("reading the BNO085 (fast)", total / 50 / 1e6))
+        two, one = like_the_loop(fast_imu()), like_the_loop(fast_imu(single_read=True))
+        rows.append(("BNO085, 2 reads per message", two))
+        rows.append(("BNO085, 1 read per message", one))
+        rows.append(("reading the BNO085 (fast)", min(two, one)))
     except Exception as error:
         print("  (BNO085 not read:", error, ")")
     for name, t in rows:

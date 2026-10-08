@@ -55,8 +55,12 @@ class FastBNO:
             if not n:
                 return
             self.packets += 1
-            # Only sensor reports, and not the tail of a message read in parts.
-            if self.buffer[2] == 3 and not self.buffer[1] & 0x80:
+            # Only sensor reports. Every read starts with a 4-byte header; after
+            # the 2-read mode's header peek, the chip marks the second one as a
+            # "continuation" (top bit), which is expected. With single reads, a
+            # continuation is the tail of a message too long for one read: skip.
+            continued = self.buffer[1] & 0x80
+            if self.buffer[2] == 3 and (not continued or not self.single_read):
                 self._parse(n)
 
     def _parse(self, n):
