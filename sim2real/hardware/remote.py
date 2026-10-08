@@ -143,8 +143,9 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
 
             used = (time.monotonic_ns() - now) / 1e6
             slowest = max(slowest, used)
-            while time.monotonic_ns() - now < 20_000_000:  # one step every 20 ms
-                pass
+            rest = 0.02 - (time.monotonic_ns() - now) / 1e9  # one step every 20 ms
+            if rest > 0:
+                time.sleep(rest)  # (sleeping lets WiFi do its work)
     except KeyboardInterrupt:
         pass
     finally:

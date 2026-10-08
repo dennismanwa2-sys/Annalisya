@@ -50,15 +50,17 @@ sensors = {}
 
 def imu():
     if "imu" not in sensors:
-        from adafruit_bno08x import (BNO_REPORT_ACCELEROMETER, BNO_REPORT_GAME_ROTATION_VECTOR,
-                                     BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE)
+        from adafruit_bno08x import (BNO_REPORT_ACCELEROMETER, BNO_REPORT_GRAVITY,
+                                     BNO_REPORT_GYROSCOPE)
         from adafruit_bno08x.i2c import BNO08X_I2C
         for attempt in range(3):
             try:
                 chip = BNO08X_I2C(i2c)
+                # A new reading every 20 ms, like the brain's steps. (Faster floods
+                # the I2C bus: the Feather spends all its time reading packets.)
                 for report in (BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE,
-                               BNO_REPORT_ACCELEROMETER, BNO_REPORT_GAME_ROTATION_VECTOR):
-                    chip.enable_feature(report, 10_000)  # new reading every 10 ms (default 50)
+                               BNO_REPORT_ACCELEROMETER):
+                    chip.enable_feature(report, 20_000)
                 time.sleep(0.5)  # let the first readings arrive
                 sensors["imu"] = chip
                 break
@@ -89,8 +91,15 @@ def read_imu():
 
 def read_quaternion():
     """The BNO085's own orientation estimate ("game rotation vector": gyro +
-    accelerometer, no compass), as (x, y, z, w)."""
-    return imu().game_quaternion
+    accelerometer, no compass), as (x, y, z, w). Turned on the first time it's
+    needed (options 8 and 9)."""
+    chip = imu()
+    if "heading" not in sensors:
+        from adafruit_bno08x import BNO_REPORT_GAME_ROTATION_VECTOR
+        chip.enable_feature(BNO_REPORT_GAME_ROTATION_VECTOR, 20_000)
+        time.sleep(0.2)
+        sensors["heading"] = True
+    return chip.game_quaternion
 
 
 def heading_since(q0, q):
@@ -452,8 +461,9 @@ def drive():
                       f"now speed {speed:+5.1f} turn {turn:+5.2f} | "
                       f"motor {drive_cmd:+.2f} steer {steer_cmd:+.2f} | "
                       f"bump {chance:.2f} | step {used:4.1f} ms")
-            while time.monotonic_ns() - now < 20_000_000:  # one step every 20 ms
-                pass
+            rest = 0.02 - (time.monotonic_ns() - now) / 1e9  # one step every 20 ms
+            if rest > 0:
+                time.sleep(rest)  # (sleeping lets WiFi and USB do their work)
     except KeyboardInterrupt:
         pass
     finally:
