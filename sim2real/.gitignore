@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 outputs/
 runs/
+real_logs/*_check.mp4

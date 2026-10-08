@@ -58,33 +58,70 @@ def read_frames(path, start, end):
     return frames, times, fps
 
 
+def steady(frames):
+    """Line every frame up with the first one (a hand-held phone moves a pixel or
+    two, which makes every tile edge look like a change). Works on small copies
+    for speed; small shifts and turns only."""
+    small = lambda f: cv2.GaussianBlur(cv2.cvtColor(cv2.resize(f, None, fx=0.25, fy=0.25),  # noqa: E731
+                                                    cv2.COLOR_BGR2GRAY), (3, 3), 0).astype(np.float32)
+    ref = small(frames[0])
+    warp = np.eye(2, 3, dtype=np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 50, 1e-4)
+    out, moved = [], []
+    for f in frames:
+        try:
+            _, warp = cv2.findTransformECC(ref, small(f), warp, cv2.MOTION_EUCLIDEAN, criteria, None, 5)
+        except cv2.error:
+            pass  # keep the last alignment
+        full = warp.copy()
+        full[:, 2] *= 4  # back to full-size pixels
+        moved.append(float(np.hypot(*full[:, 2])))
+        h, w = f.shape[:2]
+        out.append(cv2.warpAffine(f, full, (w, h), flags=cv2.INTER_LINEAR + cv2.WARP_INVERSE_MAP,
+                                  borderMode=cv2.BORDER_REPLICATE))
+    return out, max(moved)
+
+
 def empty_floor(frames):
     pick = np.linspace(0, len(frames) - 1, min(60, len(frames))).astype(int)
     return np.median(np.stack([frames[i] for i in pick]), axis=0).astype(np.uint8)
 
 
 def find_ball(frame, floor, last, max_jump):
-    """(x, y, radius) in pixels, or None."""
-    diff = cv2.absdiff(cv2.GaussianBlur(frame, (5, 5), 0), cv2.GaussianBlur(floor, (5, 5), 0)).max(axis=2)
-    _, mask = cv2.threshold(diff, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    if _ < 12:  # nothing really differs from the floor
-        return None
+    """(x, y, radius) in pixels, or None. The clear ball barely differs from the
+    floor (you see the floor through it): what shows is its rim, shine and
+    insides. So: small differences count, and each outline is filled in."""
+    frame = frame.astype(np.float32)
+    # The phone keeps adjusting brightness: match this frame to the floor first.
+    frame *= np.median(floor) / max(np.median(frame), 1)
+    # Only what's BRIGHTER than the floor: the shell's rim and shine. Its shadow
+    # and motion-blur trail are darker, and would drag the center backward.
+    diff = (cv2.GaussianBlur(frame, (5, 5), 0)
+            - cv2.GaussianBlur(floor.astype(np.float32), (5, 5), 0)).max(axis=2).clip(0, None)
+    noise = np.median(diff)
+    mask = (diff > max(14.0, 4 * noise)).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))   # leftover thin lines
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     best = None
-    for i in range(1, count):
-        if stats[i, cv2.CC_STAT_AREA] < 200:
+    for c in contours:
+        (cx, cy), r = cv2.minEnclosingCircle(c)
+        if r < 6 or r > frame.shape[1] * 0.2:
             continue
-        blob = (labels == i).astype(np.uint8)
-        dist = cv2.distanceTransform(blob, cv2.DIST_L2, 5)
-        r = float(dist.max())
+        filled = np.zeros(mask.shape, np.uint8)
+        cv2.drawContours(filled, [c], -1, 1, -1)
+        area = float(filled.sum())
+        if area / (np.pi * r * r) < 0.35:  # long thin things (a shadow edge, a line) aren't the ball
+            continue
+        # Center = the middle of the biggest circle inside the blob (ignores a shadow's tail).
+        dist = cv2.distanceTransform(filled, cv2.DIST_L2, 5)
         y, x = np.unravel_index(int(dist.argmax()), dist.shape)
+        radius = float(dist.max())
         if last is not None and np.hypot(x - last[0], y - last[1]) > max_jump:
             continue
-        score = r if last is None else r - 0.05 * np.hypot(x - last[0], y - last[1])
+        score = area if last is None else area - 50 * np.hypot(x - last[0], y - last[1])
         if best is None or score > best[3]:
-            best = (float(x), float(y), r, score)
+            best = (float(x), float(y), radius, score)
     return best[:3] if best else None
 
 
@@ -123,12 +160,16 @@ def smooth(values, n=7):
 
 def track(frames, times, fps, px_per_m=None):
     floor = empty_floor(frames)
-    found, last = [], None
+    found, last, missing = [], None, 0
     for frame in frames:
         hit = find_ball(frame, floor, last, max_jump=frame.shape[1] * 0.15)
         found.append(hit)
         if hit:
-            last = hit
+            last, missing = hit, 0
+        else:
+            missing += 1
+            if missing > fps / 3:  # gone a while: it may come back anywhere
+                last = None
     radii = [h[2] for h in found if h]
     if not radii:
         raise SystemExit("The ball was never found. Is the camera still, pointing down?")
@@ -151,7 +192,8 @@ def track(frames, times, fps, px_per_m=None):
     turn[k2:-k2] = (direction[2 * k2:] - direction[:-2 * k2]) / (times[2 * k2:] - times[:-2 * k2])
     turn = smooth(turn, 9)
     turn[speed < 0.05] = np.nan  # direction of motion means nothing when (almost) still
-    return dict(found=found, px_per_m=px_per_m, x=x - np.nanmean(x[:5]), y=y - np.nanmean(y[:5]),
+    first = int(np.argmax(~np.isnan(x)))
+    return dict(found=found, px_per_m=px_per_m, x=x - x[first], y=y - y[first],
                 speed=speed, direction=direction, turn=turn)
 
 
@@ -211,6 +253,9 @@ def main():
 
     frames, times, fps = read_frames(args.video, args.start, args.end)
     print(f"Read {len(frames)} frames ({times[-1] - times[0]:.1f} s at {fps:.0f} fps)")
+    frames, moved = steady(frames)
+    print(f"Steadied the video (the phone moved up to {moved:.0f} pixels"
+          + ("; that's a lot: hold it stiller or prop it up" if moved > 40 else "") + ")")
     px_per_m = measure_scale(frames[0]) if args.measure else None
     result = track(frames, times, fps, px_per_m)
     tracked = np.mean([h is not None for h in result["found"]])
