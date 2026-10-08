@@ -241,3 +241,20 @@ The bump sense felt about as many bumps as really happened (25–35 per run);
 40–79% of the map's wall squares are within 15 cm of a real surface (the rest
 are false alarms or drift). In the empty room, straight lines never hit
 anything, so the map doesn't matter there. Saves `outputs/bump_map.png`.
+
+## Phase 7 tools: is the simulation right about the real ball?
+
+```powershell
+python -m scripts.remote                                  # drive over WiFi; saves real_logs/<time>.csv
+python -m scripts.referee VIDEO.MOV --measure             # track the ball in an overhead phone video
+python -m scripts.compare real_logs/DRIVE.csv --fit --track real_logs/VIDEO_track.csv
+```
+
+`compare` feeds the real drive's motor/steer commands into the simulated ball
+and plots both (rolling speed, turning, pendulum lean). `--fit` tries 75
+settings of motor strength, motor top speed and dead band and reports the best
+match; `--track` lines up the referee's video measurements by time.
+Self-tests: `python -m scripts.test_referee` (fake video with a known path:
+~1.3 cm, ~0.02 m/s, ~0.04 rad/s off) and `python -m scripts.test_compare` (fake
+drive with secret physics 0.8 / 0.8 / 0.2: found exactly; fake 2.3 s clock
+offset: found 2.26 s).
