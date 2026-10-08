@@ -127,19 +127,28 @@ def find_ball(frame, floor, last, max_jump):
 
 def measure_scale(frame):
     """Click two marks on a tape measure; type the distance between them."""
+    name = "Click the two tape marks"
+    shrink = min(1.0, 800 / frame.shape[0], 1200 / frame.shape[1])  # fit on a laptop screen
+    shown = cv2.resize(frame, None, fx=shrink, fy=shrink)
     clicks = []
-    shown = frame.copy()
 
     def on_click(event, x, y, *_):
         if event == cv2.EVENT_LBUTTONDOWN and len(clicks) < 2:
-            clicks.append((x, y))
-            cv2.circle(shown, (x, y), 5, (0, 0, 255), -1)
-    cv2.namedWindow("click two tape marks, then press any key")
-    cv2.setMouseCallback("click two tape marks, then press any key", on_click)
+            clicks.append((x / shrink, y / shrink))
+            cv2.circle(shown, (x, y), 6, (0, 0, 255), -1)
+
+    print("A window opened (check the taskbar if you don't see it): click the two tape marks.")
+    cv2.namedWindow(name, cv2.WINDOW_AUTOSIZE)
+    cv2.moveWindow(name, 40, 40)
+    try:
+        cv2.setWindowProperty(name, cv2.WND_PROP_TOPMOST, 1)
+    except cv2.error:
+        pass
+    cv2.setMouseCallback(name, on_click)
     while len(clicks) < 2:
-        cv2.imshow("click two tape marks, then press any key", shown)
+        cv2.imshow(name, shown)
         cv2.waitKey(30)
-    cv2.imshow("click two tape marks, then press any key", shown)
+    cv2.imshow(name, shown)
     cv2.waitKey(500)
     cv2.destroyAllWindows()
     cm = float(input("Distance between the two marks (cm): "))
