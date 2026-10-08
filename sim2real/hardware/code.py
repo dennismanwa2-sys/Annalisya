@@ -58,7 +58,7 @@ def imu():
                 chip = BNO08X_I2C(i2c)
                 for report in (BNO_REPORT_GRAVITY, BNO_REPORT_GYROSCOPE,
                                BNO_REPORT_ACCELEROMETER, BNO_REPORT_GAME_ROTATION_VECTOR):
-                    chip.enable_feature(report)
+                    chip.enable_feature(report, 10_000)  # new reading every 10 ms (default 50)
                 time.sleep(0.5)  # let the first readings arrive
                 sensors["imu"] = chip
                 break
