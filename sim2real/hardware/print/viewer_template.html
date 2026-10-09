@@ -1,0 +1,406 @@
+<title>Pendulum Ball Robot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one-screen workbench. 3D stage fills the left, a parts-and-controls panel on the right; stacked on phones. */
+:root {
+  --bg: #eef1f5;
+  --stage: #e3e8ef;
+  --panel: #f8f9fb;
+  --fg: #1c2330;
+  --muted: #5b6678;
+  --line: #d3d9e2;
+  --accent: #2f6fd6;
+  --accent-soft: #dce7fa;
+  --floor: #b9c3d1;
+  --display: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161d; --stage: #171c25; --panel: #1b212b; --fg: #e6eaf1; --muted: #98a3b5;
+    --line: #2c3442; --accent: #6b9cf0; --accent-soft: #23324d; --floor: #3a4454; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --stage: #171c25; --panel: #1b212b; --fg: #e6eaf1; --muted: #98a3b5;
+  --line: #2c3442; --accent: #6b9cf0; --accent-soft: #23324d; --floor: #3a4454; color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 340px; height: 100%; }
+.stage { position: relative; background: var(--stage); min-width: 0; min-height: 0; }
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.hint { position: absolute; left: 16px; bottom: 14px; font-family: var(--mono); font-size: 11px; color: var(--muted);
+  background: color-mix(in srgb, var(--stage) 80%, transparent); padding: 4px 8px; border-radius: 4px; pointer-events: none; }
+.tag { position: absolute; left: 16px; top: 14px; display: grid; gap: 2px; pointer-events: none; }
+.tag h1 { margin: 0; font-family: var(--display); font-weight: 700; font-size: 30px; letter-spacing: 0.01em; line-height: 1; text-wrap: balance; }
+.tag p { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.views { position: absolute; right: 12px; top: 12px; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: grid; gap: 6px; background: var(--bg); }
+.card .kind { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.card h2 { margin: 0; font-family: var(--display); font-weight: 600; font-size: 22px; line-height: 1.1; display: flex; align-items: center; gap: 8px; }
+.card p { margin: 0; line-height: 1.5; color: var(--fg); }
+.card .holds { font-size: 12.5px; color: var(--muted); }
+section { display: grid; gap: 10px; }
+section > h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
+.slider label { font-weight: 500; }
+.slider output { font-family: var(--mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.row { display: flex; gap: 6px; flex-wrap: wrap; }
+button { font: 500 12.5px var(--body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+button:focus-visible, input:focus-visible, .part:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.views button { background: var(--panel); font-size: 11.5px; padding: 4px 8px; }
+.parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.part { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; cursor: pointer; }
+.part:hover { background: var(--accent-soft); }
+.part.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.part.off .name { color: var(--muted); text-decoration: line-through; }
+.dot { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.25); }
+.eye { font: 11px var(--mono); padding: 2px 6px; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.fact { display: grid; gap: 2px; }
+.fact b { font-family: var(--display); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fact span { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.err { padding: 24px; font-family: var(--mono); color: var(--muted); }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
+  aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .tag h1 { font-size: 24px; }
+}
+</style>
+
+<div class="app">
+  <div class="stage" id="stage">
+    <div class="tag"><h1>Pendulum Ball Robot</h1><p>176 mm hamster-ball shell · frame v1 · Oct 2026</p></div>
+    <div class="views" role="group" aria-label="Camera views">
+      <button data-view="front">Front</button><button data-view="side">Side</button>
+      <button data-view="top">Top</button><button data-view="iso">Reset view</button>
+    </div>
+    <div class="hint">drag to turn · scroll or pinch to zoom · right-drag to move · click a part</div>
+  </div>
+  <aside>
+    <div class="card" id="info" aria-live="polite"></div>
+
+    <section>
+      <h3>Look inside</h3>
+      <div class="slider"><label for="explode">Pull apart</label><output id="explodeOut">0%</output>
+        <input id="explode" type="range" min="0" max="100" value="0"></div>
+      <div class="row" role="group" aria-label="Shell">
+        <button data-shell="clear" aria-pressed="true">See-through ball</button>
+        <button data-shell="cut" aria-pressed="false">Cut open</button>
+        <button data-shell="hidden" aria-pressed="false">No ball</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Make it move</h3>
+      <div class="slider"><label for="steer">Steering (servo tilts the pendulum)</label><output id="steerOut">0°</output>
+        <input id="steer" type="range" min="-35" max="35" value="0"></div>
+      <div class="slider"><label for="lean">Driving (pendulum swings forward)</label><output id="leanOut">0°</output>
+        <input id="lean" type="range" min="-30" max="30" value="0"></div>
+      <div class="row">
+        <button id="roll" aria-pressed="false">Roll the shell</button>
+        <button id="spin" aria-pressed="false">Turntable</button>
+        <button id="resetAll">Put it back together</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Printed parts</h3>
+      <ul class="parts" id="printed"></ul>
+    </section>
+    <section>
+      <h3>Bought parts</h3>
+      <ul class="parts" id="bought"></ul>
+    </section>
+  </aside>
+</div>
+
+<script id="model" type="application/json">__MODEL__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById("stage");
+  if (!window.THREE || !THREE.OrbitControls) {
+    stage.insertAdjacentHTML("beforeend", '<p class="err">The 3D library did not load. Check the internet connection and reload.</p>');
+    return;
+  }
+  const DATA = JSON.parse(document.getElementById("model").textContent);
+
+  // What each part is, in plain words. kind: printed or bought.
+  const INFO = {
+    "yoke": ["printed", "#4a7fd6", "Yoke", "The backbone. It hangs on the axle between the two hubs and stays level while the shell rolls around it.", "Holds: motor, servo, Feather, motor driver, door pin, steering pin."],
+    "pendulum": ["printed", "#e8a33d", "Pendulum", "The heavy part that hangs low. When the motor turns the shell, this weight stays down, so the ball rolls instead of the inside spinning. The servo tilts it sideways to steer.", "Holds: battery, 24 quarters, BNO085 deck, laser plate, rear bearing."],
+    "motor hub": ["printed", "#8d96a3", "Motor hub", "Glued and screwed (3 × M2) inside the shell at one pole. It grips the motor's D-shaped shaft, with a set screw on the flat, so the motor turns the shell.", "Prints flat, pad down."],
+    "door hub": ["printed", "#8d96a3", "Door hub", "Glued and screwed inside the lid at the other pole. Holds the bearing the door pin turns in, so the yoke is held at both ends.", "Holds: 693ZZ bearing."],
+    "motor": ["bought", "#3b4048", "N20 gear motor", "6 V, 200 rpm, 1:100 gearbox with an encoder. Sits in the yoke's sleeve (a zip tie through the window holds it). Turning it rolls the ball forward or back.", "Encoder: 2800 counts per turn of the shaft."],
+    "motor shaft": ["bought", "#9aa1ab", "Motor shaft", "3 mm D-shaft. Goes into the motor hub, so it turns with the shell.", ""],
+    "servo": ["bought", "#30343b", "MG90S servo", "Screwed into the yoke's pocket. It turns the horn, which tilts the pendulum up to ±35° to steer.", ""],
+    "horn": ["bought", "#e9ecef", "Servo horn", "Screwed to the pendulum's front arm. This is how the servo holds the pendulum up.", ""],
+    "feather + plugs": ["bought", "#1f6b44", "Feather ESP32-S3", "The brain. Runs the trained neural network every 20 ms (14.8 ms measured) and makes the BallRobot WiFi network for the laptop.", "Taped flat on the back of the spine, zip-tied through the slots."],
+    "motor driver": ["bought", "#b8352f", "Qwiic motor driver", "SparkFun board that turns the Feather's commands into power for the motor.", "Talks to the Feather over I2C (address 0x5D)."],
+    "door pin": ["bought", "#9aa1ab", "Door pin", "3 × 20 mm dowel pin pressed into the yoke. It turns in the door bearing: the other end of the axle.", ""],
+    "door bearing": ["bought", "#c4c9d0", "Door bearing", "693ZZ ball bearing (3 mm hole, 8 mm across), pressed into the door hub.", ""],
+    "steer pin": ["bought", "#9aa1ab", "Steering pin", "3 × 20 mm dowel pin through the rear bearing. The back pivot the pendulum swings on when steering.", ""],
+    "rear bearing": ["bought", "#c4c9d0", "Rear bearing", "693ZZ ball bearing pressed into the pendulum's rear arm.", ""],
+    "battery": ["bought", "#5a6270", "LiPo battery", "2000 mAh. Slides in between the pendulum's base and deck; heavy and low, so it adds to the pendulum weight.", "Held by two zip ties through the deck."],
+    "quarters": ["bought", "#c9ccd1", "Quarters", "24 US quarters in 4 wells (6 each). Extra weight at the very bottom: more rolling force and a steadier ball.", "5.67 g each, about 136 g in all."],
+    "BNO085": ["bought", "#2b2f6b", "BNO085 motion sensor", "Feels gravity, spin and acceleration, and keeps the heading (drift 0.05° in 5 minutes on your test). The brain's main input.", "Sits on the pendulum's deck."],
+    "laser": ["bought", "#6b2b8f", "VL53L0X laser", "Measures the distance ahead through the shell, about 4.5 cm below the center, where your test read best.", ""],
+  };
+  const SHELL_INFO = ["bought", "#7fb7e6", "Hamster ball", "Kaytee 7-inch ball, 176 mm inside. It is the wheel: everything inside hangs from its two poles and stays level while it rolls.", "The seam is the rolling band; the poles never touch the floor."];
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.localClippingEnabled = true;
+  stage.prepend(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
+  camera.up.set(0, 0, 1);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.minDistance = 60;
+  controls.maxDistance = 1400;
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.85);
+  sun.position.set(200, -300, 400);
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.3);
+  fill.position.set(-300, 250, -100);
+  scene.add(fill);
+
+  // Floor the ball sits on.
+  const floorColor = () => getComputedStyle(document.documentElement).getPropertyValue("--floor").trim();
+  const grid = new THREE.GridHelper(600, 24);
+  grid.rotation.x = Math.PI / 2;
+  grid.position.z = -89.5;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.5;
+  scene.add(grid);
+  const paintFloor = () => grid.material.color.set(floorColor());
+  paintFloor();
+
+  // Groups: shell turns with the ball; inside swings forward (driving);
+  // the pendulum also tilts sideways (steering) about the x axis.
+  const shellGroup = new THREE.Group();
+  const inside = new THREE.Group();
+  const pend = new THREE.Group();
+  inside.add(pend);
+  scene.add(shellGroup, inside);
+
+  function decode(b64, Type) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Type(bytes.buffer);
+  }
+
+  const parts = {};   // name -> {mesh, explode, info}
+  for (const [name, d] of Object.entries(DATA)) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(decode(d.v, Float32Array), 3));
+    geo.setIndex(new THREE.BufferAttribute(decode(d.t, Uint32Array), 1));
+    const info = INFO[name];
+    const metal = ["door pin", "steer pin", "motor shaft", "door bearing", "rear bearing", "quarters", "battery"].includes(name);
+    const mat = new THREE.MeshStandardMaterial({ color: info[1], flatShading: true, roughness: metal ? 0.35 : 0.7, metalness: metal ? 0.6 : 0.05 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.name = name;
+    ({ shell: shellGroup, yoke: inside, pendulum: pend })[d.group].add(mesh);
+    parts[name] = { mesh, explode: new THREE.Vector3(...d.explode), info };
+  }
+
+  // The shell: two clear halves split at the seam, plus the seam band.
+  const clip = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+  const shellMat = new THREE.MeshPhysicalMaterial({ color: 0x9cc8ef, transparent: true, opacity: 0.16, roughness: 0.1,
+    side: THREE.DoubleSide, depthWrite: false, clippingPlanes: [] });
+  const shellHalves = [];
+  for (const s of [-1, 1]) {
+    const geo = new THREE.SphereGeometry(89, 72, 36, 0, Math.PI * 2, s < 0 ? Math.PI / 2 : 0, Math.PI / 2);
+    geo.rotateX(Math.PI / 2);   // sphere's pole on the y axis (the axle)
+    const half = new THREE.Mesh(geo, shellMat);
+    half.renderOrder = 2;
+    half.userData.side = s;
+    shellGroup.add(half);
+    shellHalves.push(half);
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0x6aa2d6, transparent: true, opacity: 0.55, clippingPlanes: [] });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(89, 1.4, 8, 96), ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = s * 1.4;
+    ring.userData.side = s;
+    ring.userData.ring = true;
+    shellGroup.add(ring);
+    shellHalves.push(ring);
+  }
+  // Lines of latitude/longitude so the shell's turning shows when it rolls.
+  const wire = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.SphereGeometry(89.2, 16, 8)),
+    new THREE.LineBasicMaterial({ color: 0x7fb7e6, transparent: true, opacity: 0.22, clippingPlanes: [] }));
+  wire.geometry.rotateX(Math.PI / 2);
+  shellGroup.add(wire);
+  const shellBits = [...shellHalves, wire];
+
+  // ---------- state ----------
+  const state = { explode: 0, steer: 0, lean: 0, roll: false, spin: false, shell: "clear", selected: null };
+
+  function applyPose() {
+    const e = state.explode;
+    for (const p of Object.values(parts)) p.mesh.position.copy(p.explode).multiplyScalar(e);
+    for (const h of shellHalves) h.position.y = (h.userData.ring ? h.userData.side * 1.4 : 0) + h.userData.side * 135 * e;
+    wire.visible = state.shell !== "hidden" && e < 0.02;
+    pend.rotation.x = THREE.MathUtils.degToRad(state.steer);
+    inside.rotation.y = THREE.MathUtils.degToRad(state.lean);
+  }
+
+  function setShell(mode) {
+    state.shell = mode;
+    const planes = mode === "cut" ? [clip] : [];
+    for (const m of shellBits) { m.visible = mode !== "hidden"; m.material.clippingPlanes = planes; m.material.needsUpdate = true; }
+    shellMat.opacity = 0.16;
+    document.querySelectorAll("[data-shell]").forEach(b => b.setAttribute("aria-pressed", b.dataset.shell === mode));
+    applyPose();
+  }
+
+  // ---------- info card ----------
+  const infoEl = document.getElementById("info");
+  function showInfo(name) {
+    if (!name) {
+      infoEl.innerHTML = `<span class="kind">Overview</span><h2>What's inside</h2>
+        <p>A motor turns the shell against a heavy pendulum that hangs inside it, so the ball rolls. A servo tilts the pendulum sideways to steer. A neural network on the Feather drives it.</p>
+        <div class="facts"><div class="fact"><b>176</b><span>mm inside the ball</span></div>
+        <div class="fact"><b>83</b><span>mm: nothing reaches farther from the center</span></div>
+        <div class="fact"><b>±35°</b><span>steering swing, checked clash-free</span></div></div>
+        <p class="holds">Click any part, or a name in the lists below.</p>`;
+      return;
+    }
+    const i = name === "shell" ? SHELL_INFO : parts[name].info;
+    infoEl.innerHTML = `<span class="kind">${i[0] === "printed" ? "3D printed" : "Bought part"}</span>
+      <h2><span class="dot" style="background:${i[1]}"></span>${i[2]}</h2><p>${i[3]}</p>${i[4] ? `<p class="holds">${i[4]}</p>` : ""}
+      <div class="row"><button id="only">Show only this</button><button id="showAll">Show everything</button><button id="clearSel">Done</button></div>`;
+    document.getElementById("only").onclick = () => { for (const n in parts) setVisible(n, n === name); if (name !== "shell") setShell("hidden"); };
+    document.getElementById("showAll").onclick = () => { for (const n in parts) setVisible(n, true); };
+    document.getElementById("clearSel").onclick = () => select(null);
+  }
+
+  function select(name) {
+    if (state.selected && parts[state.selected]) parts[state.selected].mesh.material.emissive.set(0x000000);
+    state.selected = name;
+    if (name && parts[name]) parts[name].mesh.material.emissive.set(0x2f6fd6).multiplyScalar(0.45);
+    document.querySelectorAll(".part").forEach(li => li.classList.toggle("sel", li.dataset.name === name));
+    showInfo(name);
+  }
+
+  // ---------- parts lists ----------
+  function setVisible(name, on) {
+    parts[name].mesh.visible = on;
+    const li = document.querySelector(`.part[data-name="${CSS.escape(name)}"]`);
+    li.classList.toggle("off", !on);
+    li.querySelector(".eye").textContent = on ? "hide" : "show";
+  }
+  for (const [name, p] of Object.entries(parts)) {
+    const li = document.createElement("li");
+    li.className = "part";
+    li.dataset.name = name;
+    li.tabIndex = 0;
+    li.innerHTML = `<span class="dot" style="background:${p.info[1]}"></span><span class="name">${p.info[2]}</span><button class="eye" aria-label="Hide or show ${p.info[2]}">hide</button>`;
+    li.onclick = e => { if (e.target.classList.contains("eye")) { setVisible(name, !p.mesh.visible); } else select(name); };
+    li.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(name); } };
+    document.getElementById(p.info[0] === "printed" ? "printed" : "bought").append(li);
+  }
+
+  // ---------- controls ----------
+  const bind = (id, key, fmt) => {
+    const el = document.getElementById(id), out = document.getElementById(id + "Out");
+    el.oninput = () => { state[key] = key === "explode" ? el.value / 100 : +el.value; out.textContent = fmt(el.value); applyPose(); };
+    return el;
+  };
+  const explodeEl = bind("explode", "explode", v => v + "%");
+  const steerEl = bind("steer", "steer", v => (v > 0 ? "+" : "") + v + "°");
+  const leanEl = bind("lean", "lean", v => (v > 0 ? "+" : "") + v + "°");
+  document.querySelectorAll("[data-shell]").forEach(b => b.onclick = () => setShell(b.dataset.shell));
+  const toggle = (id, key) => { const b = document.getElementById(id); b.onclick = () => { state[key] = !state[key]; b.setAttribute("aria-pressed", state[key]); }; };
+  toggle("roll", "roll");
+  toggle("spin", "spin");
+  document.getElementById("resetAll").onclick = () => {
+    for (const [el, k] of [[explodeEl, "explode"], [steerEl, "steer"], [leanEl, "lean"]]) { el.value = 0; el.oninput(); }
+    shellGroup.rotation.y = 0;
+    for (const n in parts) setVisible(n, true);
+    setShell("clear");
+  };
+
+  // ---------- camera ----------
+  const VIEWS = { iso: [330, -420, 220], front: [560, 0, 40], side: [0, -560, 40], top: [1, -1, 600] };
+  let tween = null;
+  function view(name, instant) {
+    const to = new THREE.Vector3(...VIEWS[name]);
+    if (instant) { camera.position.copy(to); controls.target.set(0, 0, -10); return; }
+    tween = { from: camera.position.clone(), to, t: 0 };
+    controls.target.set(0, 0, -10);
+  }
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => view(b.dataset.view));
+  view("iso", true);
+
+  // ---------- picking ----------
+  const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+  let downAt = null;
+  renderer.domElement.addEventListener("pointerdown", e => { downAt = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener("pointerup", e => {
+    if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(mouse, camera);
+    const hit = ray.intersectObjects(Object.values(parts).map(p => p.mesh).filter(m => m.visible))[0];
+    select(hit ? hit.object.userData.name : null);
+  });
+
+  // ---------- loop ----------
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+
+  const camDir = new THREE.Vector3();
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (state.roll) shellGroup.rotation.y += dt * 1.6;
+    if (state.spin) {
+      const p = camera.position, a = dt * 0.35, c = Math.cos(a), s = Math.sin(a);
+      p.set(p.x * c - p.y * s, p.x * s + p.y * c, p.z);
+    }
+    if (tween) {
+      tween.t = Math.min(tween.t + dt * 2, 1);
+      const k = tween.t * tween.t * (3 - 2 * tween.t);
+      camera.position.lerpVectors(tween.from, tween.to, k);
+      if (tween.t >= 1) tween = null;
+    }
+    // Cut open: remove the half of the ball facing the camera.
+    camera.getWorldDirection(camDir);
+    clip.normal.copy(camDir);
+    clip.constant = 0;
+    controls.update();
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintFloor);
+  new MutationObserver(paintFloor).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  setShell("clear");
+  showInfo(null);
+  applyPose();
+  requestAnimationFrame(frame);
+})();
+</script>
