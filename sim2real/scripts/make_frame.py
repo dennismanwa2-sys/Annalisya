@@ -137,6 +137,9 @@ def yoke():
         # the rear steering pin (pushed in from behind, through the pendulum's bearing)
         cyl_y(PIN_PRESS, 62, 73),
         cyl_x(PIN_PRESS, -28, -19),
+        # window in the motor sleeve: a zip tie around the sleeve presses on the
+        # motor through it, so the motor can't slide back out
+        box(-4, 4, GEARBOX_Y + 16, GEARBOX_Y + 22, MOTOR_H / 2 - 1, MOTOR_H / 2 + 4),
         # zip-tie slots for the Feather and the motor driver (3 x 1.5 mm)
         box(sx0 - 1, sx1 + 1, 30, 33, 6, 7.5), box(sx0 - 1, sx1 + 1, 30, 33, 32, 34),
         box(sx0 - 1, sx1 + 1, -27, -24, -9, -7.5), box(sx0 - 1, sx1 + 1, -27, -24, 19.5, 21),
@@ -170,18 +173,33 @@ def pendulum():
     return body - union(holes)
 
 
+HUB_PAD_D = 34.0          # glue pad against the shell
+HUB_SCREW_R = 12.0        # 3 M2 screws from outside the shell into the pad
+
+
 def hub(door):
-    """Glued inside the shell at a pole: a pad shaped like the shell + a boss."""
+    """Glued AND screwed inside the shell at a pole: a pad shaped like the shell
+    + a boss. The poles never touch the floor (the ball rolls around the axle),
+    so 3 small screw heads outside there don't matter, and they keep the hub
+    from tearing loose when glue alone would let go (the motor hub carries the
+    full drive torque). Drill the shell 2.2 mm at the marks; screws M2x6."""
     s = 1 if door else -1
     shell = Manifold.sphere(SHELL_INNER_R, 256)
-    pad = cyl_y(26, min(s * 84, s * 92), max(s * 84, s * 92)) ^ shell
+    pad = cyl_y(HUB_PAD_D, min(s * 84, s * 92), max(s * 84, s * 92)) ^ shell
+    screws = union([
+        cyl_y(M2_TAP, min(s * 80, s * 92), max(s * 80, s * 92),
+              HUB_SCREW_R * np.cos(a), HUB_SCREW_R * np.sin(a))
+        for a in np.radians([90, 210, 330])])
     if door:
         boss = cyl_y(14, DOOR_HUB_Y, 84)
         holes = cyl_y(BEARING_PRESS, DOOR_HUB_Y - 1, DOOR_HUB_Y + 4) + cyl_y(4.5, DOOR_HUB_Y + 4, 86)
     else:
-        boss = cyl_y(10, -84, MOTOR_HUB_Y)
+        boss = cyl_y(12, -84, MOTOR_HUB_Y)
         holes = d_shaft_y(MOTOR_HUB_Y - SHAFT_LEN + 1, MOTOR_HUB_Y + 1)
-    return (pad + boss) - holes
+        # Set screw (M2) from below onto the shaft's flat, so the hub can't slip.
+        y = (MOTOR_HUB_Y - SHAFT_LEN / 2 + 1)
+        holes = holes + cyl_z(M2_TAP, -7, 0, 0, y)
+    return (pad + boss) - holes - screws
 
 
 # ---------- the bought parts (for the preview and the clash check) ----------
