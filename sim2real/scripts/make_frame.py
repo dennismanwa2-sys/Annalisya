@@ -39,11 +39,11 @@ SHELL_INNER_R = 88.0        # 176 mm inside diameter
 CLEAR_R = 83.0              # everything that moves stays inside this
 
 # ---- fits (from the fit-test card) ----
-BEARING_PRESS = 8.1         # 693ZZ outer, press fit            MEASURE: fit test row 1
-PIN_PRESS = 3.0             # 3 mm dowel pin, press fit         MEASURE: fit test row 2
+BEARING_PRESS = 8.1         # 693ZZ outer, press fit            fit test: hole 2 (Oct 9)
+PIN_PRESS = 3.1             # 3 mm dowel pin, press fit         fit test: hole 2 (3.2 = turns freely)
 SHAFT_EXTRA = 0.1           # N20 D-shaft hole oversize         MEASURE: fit test row 3
-M2_TAP = 1.9                # servo screws bite into this       MEASURE: fit test row 5
-SERVO_TOL = 0.2             # servo pocket oversize             MEASURE: fit test pockets
+M2_TAP = 1.9                # M2 screws bite into this          fit test: hole 2 (2.2 = slides through)
+SERVO_TOL = 0.4             # servo pocket oversize             fit test: +0.4 pocket fits
 MOTOR_TOL = 0.3
 
 # ---- parts (standard sizes) ----

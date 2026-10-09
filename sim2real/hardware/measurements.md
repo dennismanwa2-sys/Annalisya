@@ -129,3 +129,16 @@ yet, so the speeds read 0.
   WiFi sends / battery reads).
 - BNO085 reports set to every 20 ms: every 10 ms (4 reports) flooded I2C and
   froze the loop for seconds.
+
+## Fit-test card (Walter Library Prusa, PLA, Oct 9)
+
+| part | tight / grips | loose / slides through |
+|---|---|---|
+| 693ZZ bearing (8 mm) | hole 2: 8.1 mm | |
+| 3 mm dowel pin | hole 2: 3.1 mm (pressed in) | hole 3: 3.2 mm (turns freely) |
+| M3x6 screw | hole 2: 2.8 mm (cuts thread) | hole 3: 3.2 mm |
+| M2x8 screw | hole 2: 1.9 mm (cuts thread) | hole 3: 2.2 mm |
+| MG90S body (22.8 x 12.2) | +0.4 mm pocket fits | |
+
+The printer makes holes ~0.1 mm small. scripts/make_frame.py uses these sizes.
+Feather headers soldered the same day (pins on the chip side), all joints good.
