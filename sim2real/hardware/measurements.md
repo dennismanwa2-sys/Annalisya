@@ -137,7 +137,7 @@ yet, so the speeds read 0.
 | 693ZZ bearing (8 mm) | hole 2: 8.1 mm | |
 | 3 mm dowel pin | hole 2: 3.1 mm (pressed in) | hole 3: 3.2 mm (turns freely) |
 | M3x6 screw | hole 2: 2.8 mm (cuts thread) | hole 3: 3.2 mm |
-| M2x8 screw | hole 2: 1.9 mm (cuts thread) | hole 3: 2.2 mm |
+| M2x8 screw, and the servo's own screws | hole 2: 1.9 mm (cuts thread) | hole 3: 2.2 mm |
 | MG90S body (22.8 x 12.2) | +0.4 mm pocket fits | |
 
 The printer makes holes ~0.1 mm small. scripts/make_frame.py uses these sizes.
