@@ -12,8 +12,11 @@ marked MEASURE get checked with calipers / the fit-test card first).
 | `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | as is, no supports |
 | `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | as is, no supports |
 
-PrusaSlicer: PLA, 0.2 mm layers, 20% infill, 3 perimeters (walls) so the pin
-and bearing holes are solid.
+PrusaSlicer: PLA, 0.2 mm layers, **4 perimeters (walls)**, **25% infill**
+(gyroid), **brim on** (stops corners lifting), nozzle 215 C. The fit-test card,
+printed with defaults, started splitting at its edges: these settings make the
+frame parts much tougher. Ask staff if the printer has a "Strength" or
+"0.20mm STRUCTURAL" profile and use that as the starting point.
 
 ## Assembly order (once printed)
 1. Press a dowel pin into the yoke's door-pin block (10 mm in). Press one 693ZZ
