@@ -15,12 +15,13 @@ Thonny's Shell:
   11 motor check      motor driver, servo and encoder: found? which way? how fast?
   12 drive            the trained brain drives the ball; you give goals by typing
   13 wifi drive       the same, from the laptop over WiFi (scripts/remote.py)
+  14 servo test       servo alone: center it, swing it +-35 degrees, find its true center
 
 On battery (no USB data connection) it skips the menu and starts 13 by itself.
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib,
 for 10-12: mlp.py and the brain folder (from scripts/export_brain.py), and for
-11-13: robot.py (settings for your build are at its top), and for 13: remote.py.
+11-14: robot.py (settings for your build are at its top), and for 13: remote.py.
 """
 
 import json
@@ -557,6 +558,72 @@ def wifi_drive():
         raise
 
 
+def servo_test():
+    """The servo on its own (no motor, no sensors needed)."""
+    import pwmio
+    import robot
+    print("  Wiring: servo brown -> GND, red -> BAT (battery plugged in), orange -> D9.")
+    servo = pwmio.PWMOut(getattr(board, robot.SERVO_PIN), frequency=50)
+
+    def go(angle):  # same pulses as robot.py: 90 = middle, 500-2500 us
+        servo.duty_cycle = int((1500 + (angle - 90) / 90 * 1000) / 20000 * 65535)
+
+    def swing(start, end, seconds):
+        steps = max(int(seconds * 50), 1)
+        for i in range(steps + 1):
+            go(start + (end - start) * i / steps)
+            time.sleep(seconds / steps)
+
+    try:
+        ask("1) Center. Enter: the servo moves to its middle (90) and holds.")
+        go(90)
+        time.sleep(0.5)
+        print("  It should move once, then hold still and quiet. Try turning the shaft")
+        print("  with your fingers (gently): it should push back.")
+        ask("Now press the long white arm (2 arms) onto the shaft, lined up with the\n"
+            "  servo's long side. No screw yet. Enter when it's on.")
+
+        ask("2) Swing. Enter: it swings slowly to +35, back to -35, and to the middle.")
+        swing(90, 125, 1.5)
+        time.sleep(0.5)
+        swing(125, 55, 3.0)
+        time.sleep(0.5)
+        swing(55, 90, 1.5)
+        print("  Good if: it went the same amount both ways, smoothly, without")
+        print("  grinding or stopping. (The ball steers within this swing.)")
+
+        print("3) True center. The arm only fits on the shaft in steps, so it may sit a")
+        print("  little crooked. Type + or - (and Enter) to nudge it 1 degree at a time,")
+        print("  ++ or -- for 5. Just Enter when the arm lines up exactly.")
+        center = 90
+        while True:
+            go(center)
+            key = ask(f"  at {center}:")
+            if not key:
+                break
+            for c in key:
+                center += {"+": 1, "-": -1}.get(c, 0)
+            center = max(60, min(120, center))
+        if abs(center - 90) > 10:
+            print("  That's far off: pull the arm off, turn it one step, and run this again.")
+        else:
+            print(f"  In robot.py set:  SERVO_CENTER_DEG = {center}")
+            print("  (now you can put in the small screw that holds the arm on)")
+
+        ask("4) Fast moves. Enter: 5 quick steers left and right, like the brain does.")
+        for _ in range(5):
+            go(center + 28.6)
+            time.sleep(0.25)
+            go(center - 28.6)
+            time.sleep(0.25)
+        go(center)
+        print("  If the Feather restarted or the light flickered: the servo pulls too")
+        print("  much power; tell Claude. Otherwise the servo is ready.")
+    finally:
+        servo.duty_cycle = 0  # no pulses: the servo goes limp
+        servo.deinit()
+
+
 MENU = (
     ("I2C scan", scan),
     ("live view", live),
@@ -573,6 +640,7 @@ MENU = (
     ("motor check", motor_check),
     ("drive", drive),
     ("wifi drive", wifi_drive),
+    ("servo test", servo_test),
 )
 
 import supervisor  # noqa: E402
