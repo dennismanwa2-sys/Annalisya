@@ -52,7 +52,8 @@ SERVO_SHAFT_FROM_END = 6.0        # shaft center to near end    measured: 16 to 
 SERVO_TAB_TO_BASE = 17.0          # tab underside to bottom     measured 17 (Oct 12)
 SERVO_TAB_TO_HORN = 16.0          # tab underside to horn face  MEASURE (horn on)
 SERVO_HOLE_SPACING = 27.4         # tab screw holes             ears 31.5-32 tip to tip; slotted 26.4-28.4
-HORN_LEN, HORN_W = 35.0, 6.5      # double-arm horn             MEASURE
+HORN_LEN, HORN_W = 36.5, 6.5      # cross horn, long arms       measured 3.5-3.6 cm (photo, Oct 12)
+HORN_SHORT, HORN_SHORT_W = 18.5, 5.0   # cross horn, short arms  measured 1.8 cm
 MOTOR_W, MOTOR_H = 12.0, 10.0     # N20 gearbox/can             MEASURE
 MOTOR_LEN = 34.0                  # gearbox + motor + encoder   MEASURE
 SHAFT_D, SHAFT_FLAT = 3.0, 2.5    # N20 D-shaft                 MEASURE
@@ -98,6 +99,12 @@ def slot_x(d, x0, x1, z, half):
     """A hole along x, stretched up and down by +-half (z), for screws whose
     exact spot isn't known."""
     return cyl_x(d, x0, x1, 0, z - half) + cyl_x(d, x0, x1, 0, z + half) + box(x0, x1, -d / 2, d / 2, z - half, z + half)
+
+
+def horn_shape(x0, x1):
+    """The cross-shaped servo horn: long arms up/down, short arms sideways."""
+    return (box(x0, x1, -HORN_W / 2, HORN_W / 2, -HORN_LEN / 2, HORN_LEN / 2)
+            + box(x0, x1, -HORN_SHORT / 2, HORN_SHORT / 2, -HORN_SHORT_W / 2, HORN_SHORT_W / 2))
 
 
 def d_shaft_y(y0, y1):
@@ -158,7 +165,7 @@ def pendulum():
     body = union([
         box(-33, 31, -27, 27, -68, -55),                     # ballast base
         box(-35, 32, -23, 23, -37, -35),                     # deck (BNO085 on top)
-        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -10, 10, -37, HORN_LEN / 2 + 1.5),  # front arm
+        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -12, 12, -37, HORN_LEN / 2 + 1.5),  # front arm
         box(-35, -31, -10, 10, -37, 7),                      # rear arm (bearing)
         # corner pillars between base and deck (battery slides in between)
         box(-33, -30, 20, 23, -55, -37), box(-33, -30, -23, -20, -55, -37),
@@ -172,10 +179,12 @@ def pendulum():
     wells = [cyl_z(COIN_D, -55 - COINS_PER_WELL * 1.75 - 0.5, -54, x, y)
              for x in (-17, 14) for y in (-13.2, 13.2)]
     holes = wells + [
-        # horn: recess for its arms, a hole for the hub/screwdriver, pilot holes
-        box(HORN_FACE_X - 2, HORN_FACE_X, -HORN_W / 2, HORN_W / 2, -HORN_LEN / 2, HORN_LEN / 2),
-        cyl_x(7.5, HORN_FACE_X - 2, HORN_FACE_X + 3),
-        *[cyl_x(1.5, HORN_FACE_X - 2, HORN_FACE_X + 3, 0, z) for z in (-13.5, -10, 10, 13.5)],
+        # horn: a cross-shaped recess (it can't turn in it), a hole for the
+        # hub/screwdriver, and screw slots along the long arms (the horn's
+        # screws self-tap into the slot's sides wherever its holes land)
+        horn_shape(HORN_FACE_X - 2, HORN_FACE_X),
+        cyl_x(8.5, HORN_FACE_X - 2, HORN_FACE_X + 3),
+        *[slot_x(1.3, HORN_FACE_X - 2, HORN_FACE_X + 3, s * 12.0, 3.5) for s in (-1, 1)],
         cyl_x(BEARING_PRESS, -36, -30),                      # rear bearing
         # zip-tie slots to hold the battery down
         box(-12, -9, -24, 24, -38, -34), box(12, 15, -24, 24, -38, -34),
@@ -237,7 +246,7 @@ def pendulum_parts():
         "BNO085": box(-2 - BNO[0] / 2, -2 + BNO[0] / 2, -BNO[1] / 2, BNO[1] / 2, -35, -32),
         "laser": box(33, 36, LASER_Y - LASER[0] / 2, LASER_Y + LASER[0] / 2,
                      LASER_Z - LASER[1] / 2, LASER_Z + LASER[1] / 2),
-        "horn": box(HORN_FACE_X - 2, HORN_FACE_X, -HORN_W / 2, HORN_W / 2, -HORN_LEN / 2, HORN_LEN / 2),
+        "horn": horn_shape(HORN_FACE_X - 2, HORN_FACE_X),
         "rear bearing": cyl_x(8, -35, -31) - cyl_x(3.05, -36, -30),
     }
 
