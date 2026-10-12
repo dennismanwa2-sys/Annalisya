@@ -17,7 +17,7 @@ Thonny's Shell:
   13 wifi drive       the same, from the laptop over WiFi (scripts/remote.py)
   14 servo test       servo alone: center it, swing it +-35 degrees, find its true center
 
-On battery (no USB data connection) it skips the menu and starts 13 by itself.
+On battery (no USB data connection for 3 s) it skips the menu and starts 13 by itself.
 
 Needs the adafruit_bno08x and adafruit_vl53l0x libraries in CIRCUITPY/lib,
 for 10-12: mlp.py and the brain folder (from scripts/export_brain.py), and for
@@ -645,7 +645,14 @@ MENU = (
 
 import supervisor  # noqa: E402
 
-if not supervisor.runtime.usb_connected:  # on battery: no one to read the menu
+# On battery there's no one to read the menu: drive over WiFi instead. Give a
+# laptop 3 s to connect first (with the battery in, the Feather can start up
+# before the laptop has noticed it).
+for _ in range(30):
+    if supervisor.runtime.usb_connected:
+        break
+    time.sleep(0.1)
+else:
     wifi_drive()
 
 while True:
