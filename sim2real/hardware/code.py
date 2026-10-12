@@ -15,7 +15,8 @@ Thonny's Shell:
   11 motor check      motor driver, servo and encoder: found? which way? how fast?
   12 drive            the trained brain drives the ball; you give goals by typing
   13 wifi drive       the same, from the laptop over WiFi (scripts/remote.py)
-  14 servo test       servo alone: center it, swing it +-35 degrees, find its true center
+  14 servo live       the servo swings slowly by itself; its angle shown live
+  15 servo go to      type an angle, the servo goes there (find its exact middle)
 
 On battery (no USB data connection for 3 s) it skips the menu and starts 13 by itself.
 
@@ -558,70 +559,69 @@ def wifi_drive():
         raise
 
 
-def servo_test():
-    """The servo on its own (no motor, no sensors needed)."""
+_servo = None
+
+
+def servo_at(angle):
+    """Send the servo to an angle (90 = middle) and keep it there."""
+    global _servo
     import pwmio
     import robot
-    print("  Wiring: servo brown -> GND, red -> BAT (battery plugged in), orange -> D9.")
-    servo = pwmio.PWMOut(getattr(board, robot.SERVO_PIN), frequency=50)
+    if _servo is None:
+        _servo = pwmio.PWMOut(getattr(board, robot.SERVO_PIN), frequency=50)
+    _servo.duty_cycle = int((1500 + (angle - 90) / 90 * 1000) / 20000 * 65535)
 
-    def go(angle):  # same pulses as robot.py: 90 = middle, 500-2500 us
-        servo.duty_cycle = int((1500 + (angle - 90) / 90 * 1000) / 20000 * 65535)
 
-    def swing(start, end, seconds):
-        steps = max(int(seconds * 50), 1)
-        for i in range(steps + 1):
-            go(start + (end - start) * i / steps)
-            time.sleep(seconds / steps)
+def servo_line(angle):
+    """One live line: the angle and where it is between -35 and +35."""
+    spot = int((angle - 55) / 70 * 28 + 0.5)
+    spot = max(0, min(28, spot))
+    bar = ["-"] * 29
+    bar[14] = "|"
+    bar[spot] = "O"
+    return f"  servo {angle:5.1f}   ({angle - 90:+5.1f} from the middle)   left [" + "".join(bar) + "] right"
 
+
+def servo_live():
+    print("  Wiring: brown -> GND, red -> BAT (battery in), orange -> pin 9.")
+    print("  The servo swings slowly left and right by itself. Ctrl+C to stop:")
+    print("  it then goes to the middle (90) and stays there.")
+    t0 = time.monotonic()
     try:
-        ask("1) Center. Enter: the servo moves to its middle (90) and holds.")
-        go(90)
-        time.sleep(0.5)
-        print("  It should move once, then hold still and quiet. Try turning the shaft")
-        print("  with your fingers (gently): it should push back.")
-        ask("Now press the long white arm (2 arms) onto the shaft, lined up with the\n"
-            "  servo's long side. No screw yet. Enter when it's on.")
-
-        ask("2) Swing. Enter: it swings slowly to +35, back to -35, and to the middle.")
-        swing(90, 125, 1.5)
-        time.sleep(0.5)
-        swing(125, 55, 3.0)
-        time.sleep(0.5)
-        swing(55, 90, 1.5)
-        print("  Good if: it went the same amount both ways, smoothly, without")
-        print("  grinding or stopping. (The ball steers within this swing.)")
-
-        print("3) True center. The arm only fits on the shaft in steps, so it may sit a")
-        print("  little crooked. Type + or - (and Enter) to nudge it 1 degree at a time,")
-        print("  ++ or -- for 5. Just Enter when the arm lines up exactly.")
-        center = 90
         while True:
-            go(center)
-            key = ask(f"  at {center}:")
-            if not key:
-                break
-            for c in key:
-                center += {"+": 1, "-": -1}.get(c, 0)
-            center = max(60, min(120, center))
-        if abs(center - 90) > 10:
-            print("  That's far off: pull the arm off, turn it one step, and run this again.")
-        else:
-            print(f"  In robot.py set:  SERVO_CENTER_DEG = {center}")
-            print("  (now you can put in the small screw that holds the arm on)")
+            angle = 90 + 35 * math.sin((time.monotonic() - t0) * 0.8)
+            servo_at(angle)
+            print(servo_line(angle))
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        servo_at(90)
+        print()
+        print(servo_line(90))
+        print("  Holding the middle. You can push the arm on now (long arms along")
+        print("  the servo's long side), then use 15 to find the exact middle.")
 
-        ask("4) Fast moves. Enter: 5 quick steers left and right, like the brain does.")
-        for _ in range(5):
-            go(center + 28.6)
-            time.sleep(0.25)
-            go(center - 28.6)
-            time.sleep(0.25)
-        go(center)
-        print("  If the Feather restarted or the light flickered: the servo pulls too")
-        print("  much power; tell Claude. Otherwise the servo is ready.")
-    finally:
-        servo.duty_cycle = 0  # no pulses: the servo goes limp
-        servo.deinit()
+
+def servo_go_to():
+    print("  Type a number and press Enter: the servo goes there and stays.")
+    print("  90 is the middle; the ball steers between 55 and 125.")
+    print("  Finding the exact middle: try 90, then 91, 89 ... until the arm is")
+    print("  perfectly straight. Press Enter with nothing typed to stop.")
+    angle = 90
+    servo_at(angle)
+    print(servo_line(angle))
+    while True:
+        text = ask("angle:")
+        if not text:
+            break
+        try:
+            angle = max(55.0, min(125.0, float(text)))
+        except ValueError:
+            print("  Type a number like 90.")
+            continue
+        servo_at(angle)
+        print(servo_line(angle))
+    print(f"  Last angle: {angle:g}. If the arm was straight there, put this in robot.py:")
+    print(f"  SERVO_CENTER_DEG = {angle:g}")
 
 
 MENU = (
@@ -640,7 +640,8 @@ MENU = (
     ("motor check", motor_check),
     ("drive", drive),
     ("wifi drive", wifi_drive),
-    ("servo test", servo_test),
+    ("servo live", servo_live),
+    ("servo go to", servo_go_to),
 )
 
 import supervisor  # noqa: E402
@@ -661,7 +662,11 @@ while True:
         print(f"  {number}  {name}")
     choice = ask("Pick a number:")
     if choice.isdigit() and 1 <= int(choice) <= len(MENU):
+        action = MENU[int(choice) - 1][1]
+        if _servo is not None and action not in (servo_live, servo_go_to):
+            _servo.deinit()  # free pin 9 for the robot code
+            _servo = None
         try:
-            MENU[int(choice) - 1][1]()
+            action()
         except Exception as error:
             print("  Error:", error)
