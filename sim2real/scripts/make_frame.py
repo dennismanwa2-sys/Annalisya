@@ -48,10 +48,10 @@ MOTOR_TOL = 0.3
 
 # ---- parts (standard sizes) ----
 SERVO_L, SERVO_W = 22.8, 12.2     # MG90S body                  MEASURE
-SERVO_SHAFT_FROM_END = 5.9        # shaft center to near end    MEASURE
+SERVO_SHAFT_FROM_END = 6.0        # shaft center to near end    measured: 16 to the far end
 SERVO_TAB_TO_BASE = 17.0          # tab underside to bottom     measured 17 (Oct 12)
 SERVO_TAB_TO_HORN = 16.0          # tab underside to horn face  MEASURE (horn on)
-SERVO_HOLE_SPACING = 27.0         # tab screw holes             measured 26-27; slotted 26-28
+SERVO_HOLE_SPACING = 27.4         # tab screw holes             ears 31.5-32 tip to tip; slotted 26.4-28.4
 HORN_LEN, HORN_W = 35.0, 6.5      # double-arm horn             MEASURE
 MOTOR_W, MOTOR_H = 12.0, 10.0     # N20 gearbox/can             MEASURE
 MOTOR_LEN = 34.0                  # gearbox + motor + encoder   MEASURE
@@ -60,7 +60,7 @@ SHAFT_LEN = 10.0                  #                             MEASURE
 COIN_D, COINS_PER_WELL = 24.26 + 0.5, 6   # US quarters (5.67 g, 1.75 mm)
 FEATHER = (50.8, 22.9)            # Adafruit Feather ESP32-S3
 DRIVER = (25.4, 25.4)             # SparkFun Qwiic motor driver
-BATTERY = (60.0, 28.0, 7.5)       # measured 60 x 28 (Oct 12)    thickness: MEASURE
+BATTERY = (60.0, 28.0, 17.0)      # measured 60 x 28 x 17 (Oct 12): bay is 18 tall
 BNO = (25.4, 17.8)                # Adafruit BNO085
 LASER = (25.4, 17.8)              # Adafruit VL53L0X
 LASER_Y, LASER_Z = 15.0, -45.0    # beside the seam, ~4.5 cm below center (your test)
