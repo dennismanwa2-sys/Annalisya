@@ -49,9 +49,9 @@ MOTOR_TOL = 0.3
 # ---- parts (standard sizes) ----
 SERVO_L, SERVO_W = 22.8, 12.2     # MG90S body                  MEASURE
 SERVO_SHAFT_FROM_END = 5.9        # shaft center to near end    MEASURE
-SERVO_TAB_TO_BASE = 15.9          # tab underside to bottom     MEASURE
+SERVO_TAB_TO_BASE = 17.0          # tab underside to bottom     measured 17 (Oct 12)
 SERVO_TAB_TO_HORN = 16.0          # tab underside to horn face  MEASURE (horn on)
-SERVO_HOLE_SPACING = 27.8         # tab screw holes             MEASURE
+SERVO_HOLE_SPACING = 27.0         # tab screw holes             measured 26-27; slotted 26-28
 HORN_LEN, HORN_W = 35.0, 6.5      # double-arm horn             MEASURE
 MOTOR_W, MOTOR_H = 12.0, 10.0     # N20 gearbox/can             MEASURE
 MOTOR_LEN = 34.0                  # gearbox + motor + encoder   MEASURE
@@ -60,7 +60,7 @@ SHAFT_LEN = 10.0                  #                             MEASURE
 COIN_D, COINS_PER_WELL = 24.26 + 0.5, 6   # US quarters (5.67 g, 1.75 mm)
 FEATHER = (50.8, 22.9)            # Adafruit Feather ESP32-S3
 DRIVER = (25.4, 25.4)             # SparkFun Qwiic motor driver
-BATTERY = (60.0, 36.0, 7.5)       # Adafruit 2011, 2000 mAh     MEASURE
+BATTERY = (60.0, 28.0, 7.5)       # measured 60 x 28 (Oct 12)    thickness: MEASURE
 BNO = (25.4, 17.8)                # Adafruit BNO085
 LASER = (25.4, 17.8)              # Adafruit VL53L0X
 LASER_Y, LASER_Z = 15.0, -45.0    # beside the seam, ~4.5 cm below center (your test)
@@ -92,6 +92,12 @@ def cyl_y(d, y0, y1, x=0.0, z=0.0, seg=64):
 
 def cyl_z(d, z0, z1, x=0.0, y=0.0, seg=64):
     return Manifold.cylinder(z1 - z0, d / 2, d / 2, seg).translate((x, y, z0))
+
+
+def slot_x(d, x0, x1, z, half):
+    """A hole along x, stretched up and down by +-half (z), for screws whose
+    exact spot isn't known."""
+    return cyl_x(d, x0, x1, 0, z - half) + cyl_x(d, x0, x1, 0, z + half) + box(x0, x1, -d / 2, d / 2, z - half, z + half)
 
 
 def d_shaft_y(y0, y1):
@@ -131,8 +137,9 @@ def yoke():
         # servo pocket through the spine and its two tab screw holes
         box(SERVO_BASE_X - 1, sx1 + 1, -(SERVO_W + SERVO_TOL) / 2, (SERVO_W + SERVO_TOL) / 2,
             SERVO_Z0 - SERVO_TOL / 2, SERVO_Z1 + SERVO_TOL / 2),
-        cyl_x(M2_TAP, sx0 - 1, sx1 + 1, 0, (SERVO_Z0 + SERVO_Z1) / 2 - SERVO_HOLE_SPACING / 2),
-        cyl_x(M2_TAP, sx0 - 1, sx1 + 1, 0, (SERVO_Z0 + SERVO_Z1) / 2 + SERVO_HOLE_SPACING / 2),
+        # (short slots: the spacing was measured with a ruler, 26-27 mm)
+        *[slot_x(M2_TAP, sx0 - 1, sx1 + 1, (SERVO_Z0 + SERVO_Z1) / 2 + s * SERVO_HOLE_SPACING / 2, 1.0)
+          for s in (-1, 1)],
         # pins: door pin (pressed 10 mm, sticks out 10 toward the door bearing) and
         # the rear steering pin (pushed in from behind, through the pendulum's bearing)
         cyl_y(PIN_PRESS, 62, 73),
@@ -156,7 +163,10 @@ def pendulum():
         # corner pillars between base and deck (battery slides in between)
         box(-33, -30, 20, 23, -55, -37), box(-33, -30, -23, -20, -55, -37),
         box(28, 31, 20, 23, -55, -37), box(28, 31, -23, -20, -55, -37),
-        box(-30, 28, -23, -20, -55, -50),                    # battery back stop
+        # battery back stop: holds the battery centered (side to side), so its
+        # weight doesn't pull the ball over to one side
+        box(-30, 28, -BATTERY[1] / 2 - 3, -BATTERY[1] / 2, -55, -50),
+        box(-30, -27, -23, -BATTERY[1] / 2, -55, -50), box(25, 28, -23, -BATTERY[1] / 2, -55, -50),
         box(31, 33, LASER_Y - 14, LASER_Y + 14, -57, -35),   # laser plate (front)
     ])
     wells = [cyl_z(COIN_D, -55 - COINS_PER_WELL * 1.75 - 0.5, -54, x, y)
