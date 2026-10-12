@@ -588,11 +588,14 @@ def servo_live():
     print("  it then goes to the middle (90) and stays there.")
     t0 = time.monotonic()
     try:
-        while True:
+        step = 0
+        while True:  # move it 50 times a second (like the brain), show it 10 times
             angle = 90 + 35 * math.sin((time.monotonic() - t0) * 0.8)
             servo_at(angle)
-            print(servo_line(angle))
-            time.sleep(0.1)
+            if step % 5 == 0:
+                print(servo_line(angle))
+            step += 1
+            time.sleep(0.02)
     except KeyboardInterrupt:
         servo_at(90)
         print()

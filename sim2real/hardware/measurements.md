@@ -142,3 +142,16 @@ yet, so the speeds read 0.
 
 The printer makes holes ~0.1 mm small. scripts/make_frame.py uses these sizes.
 Feather headers soldered the same day (pins on the chip side), all joints good.
+
+## Servo (Oct 12)
+
+MG90S on pin 9, powered from BAT. First try didn't move: at the servo plug the
+signal and ground jumpers were swapped (match the colors: brown-GND,
+red-BAT, orange-9). After the fix: swings the same amount both ways, holds
+quietly, arm straight at 90 -> `SERVO_CENTER_DEG = 90` (the default). Option 14
+first updated it 10x a second, which made it tick like a clock; now 50x (as
+the brain does).
+
+Measured for the frame: body 22 x 11 mm (pocket kept at 22.8 x 12.2 + 0.4),
+shaft 16 mm from the far end, ear underside to bottom 17 mm, ears 31.5-32 mm
+tip to tip, cross horn 36 x 18 mm. Battery 60 x 28 x 17 mm.
