@@ -7,10 +7,10 @@ marked MEASURE get checked with calipers / the fit-test card first).
 | file | what | print |
 |---|---|---|
 | `fit_test.stl` | print this FIRST: tells us how tight your printer makes holes | flat, no supports, ~40 min |
-| `yoke.stl` | hangs on the axle: motor, servo, Feather, motor driver, door pin | as is, supports on, ~2 h |
-| `pendulum.stl` | hangs from the servo: battery, BNO085, laser, 24 quarters | as is, supports on, ~3 h |
-| `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | as is, no supports |
-| `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | as is, no supports |
+| `yoke.stl` | hangs on the axle: motor, servo, Feather, motor driver, door pin | WAIT for the motor (its size); as is, supports on, ~2 h |
+| `pendulum.stl` | hangs from the servo: battery, BNO085, laser, 24 quarters | **ready** (servo, horn, battery measured Oct 12); as is, supports on, ~3 h |
+| `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | WAIT for the motor (shaft fit); as is, no supports |
+| `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | **ready**; as is, no supports |
 
 PrusaSlicer: PLA, 0.2 mm layers, **4 perimeters (walls)**, **25% infill**
 (gyroid), **brim on** (stops corners lifting), nozzle 215 C. The fit-test card,
@@ -24,7 +24,7 @@ frame parts much tougher. Ask staff if the printer has a "Strength" or
 2. Slide the motor into the yoke's sleeve (encoder end last) until the gearbox
    stops at the lip. Push `motor_hub` onto the D-shaft.
 3. Servo into the yoke's pocket from the front, two tab screws.
-4. Pendulum: screw the double-arm horn into its recess (vertical), put it on the
+4. Pendulum: screw the cross horn into its recess (long arms vertical), put it on the
    servo's spline with the servo centered, then push the second dowel pin in from
    behind, through the rear bearing, into the yoke.
 5. Tape the Feather (pins up, USB-C toward the door) and the motor driver on the
