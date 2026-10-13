@@ -649,6 +649,14 @@ MENU = (
 
 import supervisor  # noqa: E402
 
+try:  # WiFi file updates (settings.toml + scripts/upload.py): show the address
+    import wifi
+    if wifi.radio.ipv4_address:
+        print("WiFi file updates: this Feather is at", wifi.radio.ipv4_address,
+              "(python -m scripts.upload --host %s ...)" % wifi.radio.ipv4_address)
+except Exception:
+    pass
+
 # On battery there's no one to read the menu: drive over WiFi instead. Give a
 # laptop 3 s to connect first (with the battery in, the Feather can start up
 # before the laptop has noticed it).
