@@ -11,6 +11,8 @@ marked MEASURE get checked with calipers / the fit-test card first).
 | `pendulum.stl` | hangs from the servo: battery, BNO085, laser, 24 quarters | **ready** (servo, horn, battery measured Oct 12); as is, supports on, ~3 h |
 | `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | WAIT for the motor (shaft fit); as is, no supports |
 | `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | **ready**; as is, no supports |
+| `feather_cover.stl` | tunnel over the Feather + its jumper plugs; hooks on the yoke, 2 screws M2x6 | print WITH the yoke; lid down as is, supports on |
+| `driver_cover.stl` | tunnel over the motor driver; hooks on the yoke, held by the driver's zip ties | print WITH the yoke; lid down as is, supports on |
 
 PrusaSlicer: PLA, 0.2 mm layers, **4 perimeters (walls)**, **25% infill**
 (gyroid), **brim on** (stops corners lifting), nozzle 215 C. The fit-test card,
@@ -28,7 +30,12 @@ frame parts much tougher. Ask staff if the printer has a "Strength" or
    servo's spline with the servo centered, then push the second dowel pin in from
    behind, through the rear bearing, into the yoke.
 5. Tape the Feather (pins up, USB-C toward the door) and the motor driver on the
-   back of the yoke; zip-tie them. BNO085 flat on the pendulum deck, x arrow
+   back of the yoke; plug the jumper wires on. Hook each cover over the yoke's
+   top edge and swing it down over its board; zip-tie through the slots, over
+   the cover's lid (the walls have notches for the ties). Feather cover: also 2
+   M2x6 screws through its tabs. Wrap the battery in one layer of electrical
+   tape. Zip-tie the wires along the yoke; leave slack only where they go to
+   the pendulum (it swings 35 degrees each way). BNO085 flat on the pendulum deck, x arrow
    forward; laser on the front plate; battery in the bay; quarters in the wells.
 6. Into the open ball halves: epoxy `motor_hub` on the center dot opposite the
    door and `door_hub` on the lid's center dot, with the frame in place so they

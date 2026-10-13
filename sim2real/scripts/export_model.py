@@ -14,7 +14,8 @@ import json
 
 import numpy as np
 
-from scripts.make_frame import door_bearing, hub, motor_shaft, pendulum, pendulum_parts, yoke, yoke_parts
+from scripts.make_frame import (door_bearing, driver_cover, feather_cover, hub, motor_shaft, pendulum,
+                                pendulum_parts, yoke, yoke_parts)
 
 # name -> (group, explode offset in mm at full explode)
 # group: "yoke" swings with the drive; "pendulum" also swings with the steering;
@@ -22,6 +23,8 @@ from scripts.make_frame import door_bearing, hub, motor_shaft, pendulum, pendulu
 LAYOUT = {
     "yoke": ("yoke", (0, 0, 0)),
     "pendulum": ("pendulum", (0, 0, -70)),
+    "feather cover": ("yoke", (-80, 0, 25)),
+    "driver cover": ("yoke", (-70, 0, -25)),
     "motor hub": ("shell", (0, -75, 0)),
     "door hub": ("shell", (0, 75, 0)),
     "motor": ("yoke", (0, -40, 0)),
@@ -50,6 +53,7 @@ def pack(m):
 
 def main():
     solids = {"yoke": yoke(), "pendulum": pendulum(), "motor hub": hub(False), "door hub": hub(True),
+              "feather cover": feather_cover(), "driver cover": driver_cover(),
               **yoke_parts(), **pendulum_parts(), "door bearing": door_bearing(), "motor shaft": motor_shaft()}
     out = {name: {"group": LAYOUT[name][0], "explode": LAYOUT[name][1], **pack(m)}
            for name, m in solids.items()}

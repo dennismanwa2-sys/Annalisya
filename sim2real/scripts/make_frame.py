@@ -42,6 +42,7 @@ CLEAR_R = 83.0              # everything that moves stays inside this
 BEARING_PRESS = 8.1         # 693ZZ outer, press fit            fit test: hole 2 (Oct 9)
 PIN_PRESS = 3.1             # 3 mm dowel pin, press fit         fit test: hole 2 (3.2 = turns freely)
 SHAFT_EXTRA = 0.1           # N20 D-shaft hole oversize         MEASURE: fit test row 3
+M2_CLEAR = 2.4              # M2 screw passes through (fit test: 2.2 slides through)
 M2_TAP = 1.9                # M2 screws bite into this          fit test: hole 2 (2.2 = slides through)
 SERVO_TOL = 0.4             # servo pocket oversize             fit test: +0.4 pocket fits
 MOTOR_TOL = 0.3
@@ -157,6 +158,8 @@ def yoke():
         # zip-tie slots for the Feather and the motor driver (3 x 1.5 mm)
         box(sx0 - 1, sx1 + 1, 30, 33, 6, 7.5), box(sx0 - 1, sx1 + 1, 30, 33, 32, 34),
         box(sx0 - 1, sx1 + 1, -27, -24, -9, -7.5), box(sx0 - 1, sx1 + 1, -27, -24, 19.5, 21),
+        # screw holes for the Feather cover's two tabs
+        *[cyl_x(M2_TAP, sx0 - 1, sx1 + 1, y, z) for y, z in FEATHER_COVER_SCREWS],
     ]
     return body - union(holes)
 
@@ -221,6 +224,45 @@ def hub(door):
     return (pad + boss) - holes - screws
 
 
+# ---------- covers over the boards on the yoke's back ----------
+COVER_WALL = 1.6
+FEATHER_COVER_SCREWS = [(20.0, 3.45), (52.0, 3.45)]   # (y, z) on the spine
+
+
+def board_cover(y0, y1, z_in, z_top, depth, screws=(), tie_slots=()):
+    """A tunnel over a board on the back of the spine. Open at both ends (wires,
+    USB). It hooks over the spine's top edge (z_top) and is held by M2 screws
+    through tabs at `screws`, and/or by the board's zip ties, which go over the
+    lid (the walls are notched where a tie comes out of its slot)."""
+    sx0, sx1 = SPINE_X
+    w = COVER_WALL
+    x_in = sx0 - depth
+    body = (box(x_in - w, sx0, y0, y1, z_in - w, z_top + w)
+            - box(x_in, sx0 + 1, y0 - 1, y1 + 1, z_in, z_top))
+    body = body + box(sx0, sx1 + w, y0, y1, z_top, z_top + w)      # hook: over the top edge
+    body = body + box(sx1, sx1 + w, y0, y1, z_top - 5, z_top + w)  # ...and down the front
+    for y, z in screws:
+        body = body + box(sx0 - 2, sx0, y - 3.5, y + 3.5, z - 3.5, z + 3.5)
+    for y, z in screws:
+        body = body - cyl_x(M2_CLEAR, sx0 - 3, sx0 + 1, y, z)
+    for c0, c1 in tie_slots:
+        body = body - box(x_in, sx0 + 1, c0, c1, z_in - w - 1, z_in)
+        body = body - box(x_in, sx1 + w + 1, c0, c1, z_top - 6, z_top + w + 1)
+    return body
+
+
+def feather_cover():
+    """Over the Feather and the jumper plugs on its pins (19 mm tall). The
+    USB-C end (toward the door) is open; 2 screws M2x6 + its zip ties."""
+    return board_cover(12, 64, 20 - FEATHER[1] / 2 - 0.5, 33, 19.5,
+                       screws=FEATHER_COVER_SCREWS, tie_slots=[(29, 34)])
+
+
+def driver_cover():
+    """Over the motor driver. Held by its hook and its zip ties over the lid."""
+    return board_cover(-39, -12, -6.5, 20, 9.5, tie_slots=[(-28, -23)])
+
+
 # ---------- the bought parts (for the preview and the clash check) ----------
 def yoke_parts():
     sx0, sx1 = SPINE_X
@@ -278,7 +320,17 @@ def check(parts):
         ok &= r <= CLEAR_R
         if r > CLEAR_R:
             print(f"  {name:10} reaches {r:5.1f} mm TOO FAR")
-    still = union([parts["yoke"]] + list(yoke_parts().values()))
+    still = union([parts["yoke"]] + list(yoke_parts().values())
+                  + [parts[n] for n in ("feather_cover", "driver_cover") if n in parts])
+    for name in ("feather_cover", "driver_cover"):
+        if name in parts:
+            r = farthest(parts[name])
+            ok &= r <= CLEAR_R
+            print(f"  {name:13} reaches {r:5.1f} mm {'ok' if r <= CLEAR_R else 'TOO FAR'}")
+            touch = (parts[name] ^ union([parts["yoke"]] + list(yoke_parts().values()))).volume()
+            ok &= touch < 1.0
+            print(f"  {name:13} overlaps the yoke/boards by {touch:.1f} mm^3 "
+                  f"{'(fits)' if touch < 1.0 else 'CLASH'}")
     swinging = union([parts["pendulum"]] + list(pendulum_parts().values()))
     worst = 0.0
     for angle in range(-35, 36, 5):
@@ -313,7 +365,8 @@ def preview(parts, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.collections import PolyCollection
-    colors = {"yoke": "#4a7fd6", "pendulum": "#e8a33d", "motor_hub": "#8a8a8a", "door_hub": "#8a8a8a"}
+    colors = {"yoke": "#4a7fd6", "pendulum": "#e8a33d", "motor_hub": "#8a8a8a", "door_hub": "#8a8a8a",
+              "feather_cover": "#7fa8e8", "driver_cover": "#7fa8e8"}
     bought = {**yoke_parts(), **pendulum_parts(), "door bearing": door_bearing(),
               "motor shaft": motor_shaft()}
     views = [("Side view (looking from the door, +y)", (0, 2), "x forward", "z up"),
@@ -351,13 +404,16 @@ def _tris(m):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    parts = {"yoke": yoke(), "pendulum": pendulum(), "motor_hub": hub(False), "door_hub": hub(True)}
+    parts = {"yoke": yoke(), "pendulum": pendulum(), "motor_hub": hub(False), "door_hub": hub(True),
+             "feather_cover": feather_cover(), "driver_cover": driver_cover()}
     ok = check(parts)
     # Print orientations: yoke and pendulum as assembled (z up); hubs boss-down.
     save_stl(parts["yoke"], OUT / "yoke.stl")
     save_stl(parts["pendulum"], OUT / "pendulum.stl")
     save_stl(parts["motor_hub"], OUT / "motor_hub.stl", lay_flat=(90, 0, 0))
     save_stl(parts["door_hub"], OUT / "door_hub.stl", lay_flat=(-90, 0, 0))
+    save_stl(parts["feather_cover"], OUT / "feather_cover.stl", lay_flat=(0, -90, 0))  # lid down
+    save_stl(parts["driver_cover"], OUT / "driver_cover.stl", lay_flat=(0, -90, 0))
     preview(parts, OUT / "frame_preview.png")
     print("Plastic (solid volume, before infill):")
     for name, m in parts.items():

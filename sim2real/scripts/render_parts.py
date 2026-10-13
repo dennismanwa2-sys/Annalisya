@@ -12,8 +12,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # noqa: E402
 
-from scripts.make_frame import (SHELL_INNER_R, door_bearing, hub, motor_shaft, pendulum,  # noqa: E402
-                                pendulum_parts, yoke, yoke_parts)
+from scripts.make_frame import (SHELL_INNER_R, door_bearing, driver_cover, feather_cover, hub,  # noqa: E402
+                                motor_shaft, pendulum, pendulum_parts, yoke, yoke_parts)
 
 LIGHT = np.array([0.4, -0.6, 0.7]) / np.linalg.norm([0.4, -0.6, 0.7])
 
@@ -51,12 +51,14 @@ def main():
         ("Pendulum: hangs from the servo\n(coin wells, battery bay, BNO deck, laser plate)", pendulum(), "#e8a33d"),
         ("Motor hub: glued + 3 screws inside the shell\n(D-shaft hole, set screw from below)", hub(False), "#8a8a8a"),
         ("Door hub: glued + 3 screws inside the lid\n(holds the 693ZZ bearing)", hub(True), "#8a8a8a"),
+        ("Feather cover: hooks on the yoke, 2 screws\n(open ends for the USB and wires)", feather_cover(), "#7fa8e8"),
+        ("Motor driver cover: hooks on the yoke\n(held by the driver's zip ties)", driver_cover(), "#7fa8e8"),
     ]
-    fig = plt.figure(figsize=(16, 14))
+    fig = plt.figure(figsize=(24, 14))
     for i, (title, m, color) in enumerate(parts):
-        ax = fig.add_subplot(2, 2, i + 1, projection="3d")
+        ax = fig.add_subplot(2, 3, i + 1, projection="3d")
         pts = draw(ax, m, color)
-        ax.view_init(elev=22, azim=-60 if i < 2 else (-30 if i == 2 else 150))
+        ax.view_init(elev=22, azim={0: -60, 1: -60, 2: -30, 3: 150, 4: 210, 5: 210}[i])
         frame_axes(ax, pts, title)
     fig.tight_layout()
     fig.savefig("hardware/print/parts_3d.png", dpi=85)
@@ -66,6 +68,7 @@ def main():
                                               (18, 125, "Assembled, back-right (Feather side)")]):
         ax = fig.add_subplot(1, 2, k + 1, projection="3d")
         pts = [draw(ax, yoke(), "#4a7fd6"), draw(ax, pendulum(), "#e8a33d"),
+               draw(ax, feather_cover(), "#7fa8e8"), draw(ax, driver_cover(), "#7fa8e8"),
                draw(ax, hub(False), "#8a8a8a"), draw(ax, hub(True), "#8a8a8a")]
         for m in list(yoke_parts().values()) + list(pendulum_parts().values()) + [door_bearing(), motor_shaft()]:
             pts.append(draw(ax, m, "#3a3a3a", alpha=0.55))
