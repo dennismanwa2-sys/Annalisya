@@ -13,7 +13,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # noqa: E402
 
 from scripts.make_frame import (SHELL_INNER_R, door_bearing, driver_cover, feather_cover, hub,  # noqa: E402
-                                motor_shaft, pendulum, pendulum_parts, yoke, yoke_parts)
+                                motor_shaft, pendulum, pendulum_bottom, pendulum_parts, pendulum_top,
+                                yoke, yoke_parts)
 
 LIGHT = np.array([0.4, -0.6, 0.7]) / np.linalg.norm([0.4, -0.6, 0.7])
 
@@ -48,7 +49,8 @@ def frame_axes(ax, points, title):
 def main():
     parts = [
         ("Yoke: hangs on the axle\n(motor sleeve, servo pocket, Feather + driver on its back)", yoke(), "#4a7fd6"),
-        ("Pendulum: hangs from the servo\n(coin wells, battery bay, BNO deck, laser plate)", pendulum(), "#e8a33d"),
+        ("Pendulum, 2 parts (top lifted off): screwed together\n(top: deck + arms; bottom: coin wells, battery bay, laser plate)",
+         pendulum_top().translate((0, 0, 30)) + pendulum_bottom(), "#e8a33d"),
         ("Motor hub: glued + 3 screws inside the shell\n(D-shaft hole, set screw from below)", hub(False), "#8a8a8a"),
         ("Door hub: glued + 3 screws inside the lid\n(holds the 693ZZ bearing)", hub(True), "#8a8a8a"),
         ("Feather cover: hooks on the yoke, 2 screws\n(open ends for the USB and wires)", feather_cover(), "#7fa8e8"),

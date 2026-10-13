@@ -14,15 +14,16 @@ import json
 
 import numpy as np
 
-from scripts.make_frame import (door_bearing, driver_cover, feather_cover, hub, motor_shaft, pendulum,
-                                pendulum_parts, yoke, yoke_parts)
+from scripts.make_frame import (door_bearing, driver_cover, feather_cover, hub, motor_shaft,
+                                pendulum_bottom, pendulum_parts, pendulum_top, yoke, yoke_parts)
 
 # name -> (group, explode offset in mm at full explode)
 # group: "yoke" swings with the drive; "pendulum" also swings with the steering;
 # "shell" turns with the ball.
 LAYOUT = {
     "yoke": ("yoke", (0, 0, 0)),
-    "pendulum": ("pendulum", (0, 0, -70)),
+    "pendulum top": ("pendulum", (0, 0, -40)),
+    "pendulum bottom": ("pendulum", (0, 0, -80)),
     "feather cover": ("yoke", (-80, 0, 25)),
     "driver cover": ("yoke", (-70, 0, -25)),
     "motor hub": ("shell", (0, -75, 0)),
@@ -35,12 +36,12 @@ LAYOUT = {
     "door pin": ("yoke", (0, 30, 0)),
     "door bearing": ("shell", (0, 52, 0)),
     "steer pin": ("pendulum", (-45, 0, 0)),
-    "battery": ("pendulum", (0, -70, -70)),
-    "quarters": ("pendulum", (0, 0, -115)),
-    "BNO085": ("pendulum", (0, 0, -35)),
-    "laser": ("pendulum", (35, 0, -70)),
-    "horn": ("pendulum", (15, 0, -35)),
-    "rear bearing": ("pendulum", (-25, 0, -70)),
+    "battery": ("pendulum", (0, -75, -62)),
+    "quarters": ("pendulum", (0, 0, -125)),
+    "BNO085": ("pendulum", (0, 0, -15)),
+    "laser": ("pendulum", (35, 0, -80)),
+    "horn": ("pendulum", (15, 0, -20)),
+    "rear bearing": ("pendulum", (-25, 0, -40)),
 }
 
 
@@ -52,7 +53,7 @@ def pack(m):
 
 
 def main():
-    solids = {"yoke": yoke(), "pendulum": pendulum(), "motor hub": hub(False), "door hub": hub(True),
+    solids = {"yoke": yoke(), "pendulum top": pendulum_top(), "pendulum bottom": pendulum_bottom(), "motor hub": hub(False), "door hub": hub(True),
               "feather cover": feather_cover(), "driver cover": driver_cover(),
               **yoke_parts(), **pendulum_parts(), "door bearing": door_bearing(), "motor shaft": motor_shaft()}
     out = {name: {"group": LAYOUT[name][0], "explode": LAYOUT[name][1], **pack(m)}

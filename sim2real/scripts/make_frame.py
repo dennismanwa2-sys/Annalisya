@@ -3,7 +3,7 @@
 Run from the sim2real folder:
     python -m scripts.make_frame
 
-Writes hardware/print/: yoke.stl, pendulum.stl, motor_hub.stl, door_hub.stl,
+Writes hardware/print/: yoke.stl, pendulum_top.stl, pendulum_bottom.stl, motor_hub.stl, door_hub.stl,
 and frame_preview.png. It also checks that every part fits inside the ball and
 that the pendulum can swing +/-35 degrees without hitting anything.
 
@@ -164,24 +164,49 @@ def yoke():
     return body - union(holes)
 
 
-def pendulum():
+# The pendulum prints as TWO parts, screwed together (4 x M2x8 from the top):
+#   bottom: ballast base with the coin wells, battery bay walls, laser plate
+#   top:    deck (BNO085 on it) with the two arms that hang it from the servo
+# Each prints flat with no supports, and taking the top off gives easy access
+# to the battery and the coins.
+DECK_Z = -37.0                    # deck underside = top of the bottom part
+PENDULUM_SCREWS = [(-30.75, 20.5), (-30.75, -20.5), (28.5, 20.5), (28.5, -20.5)]
+BATTERY_X = (-31.0, 29.5)         # battery bay length (battery 60 mm)
+
+
+def pendulum_bottom():
     body = union([
         box(-33, 31, -27, 27, -68, -55),                     # ballast base
-        box(-35, 32, -23, 23, -37, -35),                     # deck (BNO085 on top)
-        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -12, 12, -37, HORN_LEN / 2 + 1.5),  # front arm
-        box(-35, -31, -10, 10, -37, 7),                      # rear arm (bearing)
-        # corner pillars between base and deck (battery slides in between)
-        box(-33, -30, 20, 23, -55, -37), box(-33, -30, -23, -20, -55, -37),
-        box(28, 31, 20, 23, -55, -37), box(28, 31, -23, -20, -55, -37),
-        # battery back stop: holds the battery centered (side to side), so its
-        # weight doesn't pull the ball over to one side
-        box(-30, 28, -BATTERY[1] / 2 - 3, -BATTERY[1] / 2, -55, -50),
-        box(-30, -27, -23, -BATTERY[1] / 2, -55, -50), box(25, 28, -23, -BATTERY[1] / 2, -55, -50),
-        box(31, 33, LASER_Y - 14, LASER_Y + 14, -57, -35),   # laser plate (front)
+        # corner posts carrying the deck, with the screw holes (clear of the
+        # coin wells), and two middle posts so the deck can't sag
+        *[box(x - 2.25 if x < 0 else x - 2.5, x + 2.25 if x < 0 else x + 2.5,
+              17.5 if y > 0 else -23, 23 if y > 0 else -17.5, -55, DECK_Z)
+          for x, y in PENDULUM_SCREWS],
+        box(-4.5, 1.5, 16, 23, -55, DECK_Z), box(-4.5, 1.5, -23, -16, -55, DECK_Z),
+        # battery stops: a wall along one side keeps it centered side to side
+        # (its weight mustn't pull the ball over), small posts at the ends
+        # (gap in the middle for its wire)
+        box(BATTERY_X[0], BATTERY_X[1], -BATTERY[1] / 2 - 3, -BATTERY[1] / 2, -55, -50),
+        *[box(x0, x1, y0, y1, -55, -49) for x0, x1 in ((-33, BATTERY_X[0]), (BATTERY_X[1], 31))
+          for y0, y1 in ((-10, -6), (6, 10))],
+        box(31, 33, LASER_Y - 14, LASER_Y + 14, -68, DECK_Z),   # laser plate (front)
     ])
     wells = [cyl_z(COIN_D, -55 - COINS_PER_WELL * 1.75 - 0.5, -54, x, y)
              for x in (-17, 14) for y in (-13.2, 13.2)]
-    holes = wells + [
+    screws = [cyl_z(M2_TAP, -49, DECK_Z + 0.1, x, y) for x, y in PENDULUM_SCREWS]
+    return body - union(wells + screws)
+
+
+def pendulum_top():
+    body = union([
+        box(-35, 32, -23, 23, DECK_Z, DECK_Z + 2),           # deck (BNO085 on top)
+        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -12, 12, DECK_Z, HORN_LEN / 2 + 1.5),  # front arm
+        box(-35, -31, -10, 10, DECK_Z, 7),                   # rear arm (bearing)
+        # ribs where the arms meet the deck (everything hangs from these joints)
+        box(HORN_FACE_X + 2.4, HORN_FACE_X + 5.4, -12, 12, DECK_Z + 2, DECK_Z + 5),
+        box(-31, -28, -10, 10, DECK_Z + 2, DECK_Z + 5),
+    ])
+    holes = [
         # horn: a cross-shaped recess (it can't turn in it), a hole for the
         # hub/screwdriver, and screw slots along the long arms (the horn's
         # screws self-tap into the slot's sides wherever its holes land)
@@ -189,10 +214,14 @@ def pendulum():
         cyl_x(8.5, HORN_FACE_X - 2, HORN_FACE_X + 3),
         *[slot_x(1.3, HORN_FACE_X - 2, HORN_FACE_X + 3, s * 12.0, 3.5) for s in (-1, 1)],
         cyl_x(BEARING_PRESS, -36, -30),                      # rear bearing
-        # zip-tie slots to hold the battery down
-        box(-12, -9, -24, 24, -38, -34), box(12, 15, -24, 24, -38, -34),
+        *[cyl_z(M2_CLEAR, DECK_Z - 1, DECK_Z + 3, x, y) for x, y in PENDULUM_SCREWS],
     ]
     return body - union(holes)
+
+
+def pendulum():
+    """Both halves together, as assembled (for the checks and pictures)."""
+    return pendulum_top() + pendulum_bottom()
 
 
 HUB_PAD_D = 34.0          # glue pad against the shell
@@ -282,7 +311,7 @@ def yoke_parts():
 
 def pendulum_parts():
     return {
-        "battery": box(-30, 28, -BATTERY[1] / 2, BATTERY[1] / 2, -55, -55 + BATTERY[2]),
+        "battery": box(BATTERY_X[0], BATTERY_X[1], -BATTERY[1] / 2, BATTERY[1] / 2, -55, -55 + BATTERY[2]),
         "quarters": union([cyl_z(24.26, -54.5 - COINS_PER_WELL * 1.75, -54.5, x, y)
                            for x in (-17, 14) for y in (-13.2, 13.2)]),
         "BNO085": box(-2 - BNO[0] / 2, -2 + BNO[0] / 2, -BNO[1] / 2, BNO[1] / 2, -35, -32),
@@ -409,7 +438,8 @@ def main():
     ok = check(parts)
     # Print orientations: yoke and pendulum as assembled (z up); hubs boss-down.
     save_stl(parts["yoke"], OUT / "yoke.stl")
-    save_stl(parts["pendulum"], OUT / "pendulum.stl")
+    save_stl(pendulum_top(), OUT / "pendulum_top.stl")        # deck on the bed, arms up
+    save_stl(pendulum_bottom(), OUT / "pendulum_bottom.stl")  # base on the bed
     save_stl(parts["motor_hub"], OUT / "motor_hub.stl", lay_flat=(90, 0, 0))
     save_stl(parts["door_hub"], OUT / "door_hub.stl", lay_flat=(-90, 0, 0))
     save_stl(parts["feather_cover"], OUT / "feather_cover.stl", lay_flat=(0, -90, 0))  # lid down
