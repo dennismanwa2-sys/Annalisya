@@ -8,18 +8,27 @@ marked MEASURE get checked with calipers / the fit-test card first).
 |---|---|---|
 | `fit_test.stl` | print this FIRST: tells us how tight your printer makes holes | flat, no supports, ~40 min |
 | `yoke.stl` | hangs on the axle: motor, servo, Feather, motor driver, door pin | WAIT for the motor (its size); as is, supports on, ~2 h |
-| `pendulum_top.stl` | deck + the 2 arms (servo arm, rear bearing); BNO085 on top | **ready**; as is (deck on the bed), **no supports**, ~1.5 h |
-| `pendulum_bottom.stl` | coin wells, battery bay, laser plate; the top screws onto it (4 x M2x8) | **ready**; as is, **no supports**, ~1.5 h |
+| `pendulum_top.stl` | deck + the 2 arms (servo arm, rear bearing); BNO085 on top | **ready** (v3, Oct 14); as is (deck on the bed), **no supports** |
+| `pendulum_bottom.stl` | coin wells, battery bay (61 x 37 x 7 battery), laser plate; the top screws onto it (4 x M2x8) | **ready** (v3, Oct 14); as is, **no supports** |
 | `motor_hub.stl` | glued inside the shell opposite the door; motor shaft plugs in | WAIT for the motor (shaft fit); as is, no supports |
 | `door_hub.stl` | glued inside the door lid; holds a 693ZZ bearing | **ready**; as is, no supports |
-| `feather_cover.stl` | tunnel over the Feather + its jumper plugs; hooks on the yoke, 2 screws M2x6 | print WITH the yoke; lid down as is, supports on |
-| `driver_cover.stl` | tunnel over the motor driver; hooks on the yoke, held by the driver's zip ties | print WITH the yoke; lid down as is, supports on |
+| `feather_cover.stl` | tunnel over the Feather + its jumper plugs; 2 screws M2x6 + its zip ties | print WITH the yoke; lid down as is, supports on |
+| `driver_cover.stl` | tunnel over the motor driver; held by the driver's zip ties over its lid | print WITH the yoke; lid down as is, supports on |
 
 PrusaSlicer: PLA, 0.2 mm layers, **4 perimeters (walls)**, **25% infill**
 (gyroid), **brim on** (stops corners lifting), nozzle 215 C. The fit-test card,
 printed with defaults, started splitting at its edges: these settings make the
 frame parts much tougher. Ask staff if the printer has a "Strength" or
 "0.20mm STRUCTURAL" profile and use that as the starting point.
+
+## Making parts strong (lessons from the test prints)
+
+- Thin features break: a 3 mm post and a 1.6 mm hook snapped. Everything that
+  carries load is now 4 mm or thicker, and there are no hooks.
+- Use **PETG** for the frame parts if the makerspace has it: it bends before it
+  breaks, PLA snaps. With PLA: 5 perimeters and 40% infill for `pendulum_top`
+  and `yoke` (they carry the weight), 4 perimeters / 25% for the rest.
+- Parts print flat with no supports now; just peel the brim off.
 
 ## Assembly order (once printed)
 1. Press a dowel pin into the yoke's door-pin block (10 mm in). Press one 693ZZ

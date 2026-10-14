@@ -62,7 +62,7 @@ SHAFT_LEN = 10.0                  #                             MEASURE
 COIN_D, COINS_PER_WELL = 24.26 + 0.5, 6   # US quarters (5.67 g, 1.75 mm)
 FEATHER = (50.8, 22.9)            # Adafruit Feather ESP32-S3
 DRIVER = (25.4, 25.4)             # SparkFun Qwiic motor driver
-BATTERY = (60.0, 28.0, 17.0)      # measured 60 x 28 x 17 (Oct 12): bay is 18 tall
+BATTERY = (61.0, 37.0, 7.0)       # measured 61 x 37 x 7 mm (Oct 14), 2 Ah
 BNO = (25.4, 17.8)                # Adafruit BNO085
 LASER = (25.4, 17.8)              # Adafruit VL53L0X
 LASER_Y, LASER_Z = 15.0, -45.0    # beside the seam, ~4.5 cm below center (your test)
@@ -165,56 +165,64 @@ def yoke():
 
 
 # The pendulum prints as TWO parts, screwed together (4 x M2x8 from the top):
-#   bottom: ballast base with the coin wells, battery bay walls, laser plate
+#   bottom: ballast base with the coin wells, battery bay, laser plate
 #   top:    deck (BNO085 on it) with the two arms that hang it from the servo
 # Each prints flat with no supports, and taking the top off gives easy access
-# to the battery and the coins.
-DECK_Z = -37.0                    # deck underside = top of the bottom part
-PENDULUM_SCREWS = [(-30.75, 20.5), (-30.75, -20.5), (28.5, 20.5), (28.5, -20.5)]
-BATTERY_X = (-31.0, 29.5)         # battery bay length (battery 60 mm)
+# to the battery and the coins. Nothing thinner than 4 mm carries load.
+BASE_Z = -55.0                            # top of the ballast base (coins below)
+DECK_Z = BASE_Z + BATTERY[2] + 1.0        # deck underside: battery + 1 mm
+BASE_X = (-33.0, 34.0)
+BASE_Y = 27.0
+BATTERY_X = (-31.0, 31.0)                 # bay: battery 61 mm + 1
+BAY_Y = BATTERY[1] / 2 + 0.75             # bay: battery 37 mm + 1.5
+PENDULUM_SCREWS = [(-30.75, 22.75), (-30.75, -22.75), (31.0, 22.75), (31.0, -22.75)]
+LASER_X = BASE_X[1]                       # laser plate's back face
 
 
 def pendulum_bottom():
+    sy = BAY_Y
     body = union([
-        box(-33, 31, -27, 27, -68, -55),                     # ballast base
-        # corner posts carrying the deck, with the screw holes (clear of the
-        # coin wells), and two middle posts so the deck can't sag
+        box(BASE_X[0], BASE_X[1], -BASE_Y, BASE_Y, -68, BASE_Z),      # ballast base
+        # corner posts carrying the deck, with the screw holes; they and the
+        # middle posts also box the battery in side to side (centered: its
+        # weight mustn't pull the ball over). All clear of the coin wells, so
+        # the coins drop straight in.
         *[box(x - 2.25 if x < 0 else x - 2.5, x + 2.25 if x < 0 else x + 2.5,
-              17.5 if y > 0 else -23, 23 if y > 0 else -17.5, -55, DECK_Z)
+              sy if y > 0 else -BASE_Y + 0.5, BASE_Y - 0.5 if y > 0 else -sy, BASE_Z, DECK_Z)
           for x, y in PENDULUM_SCREWS],
-        box(-4.5, 1.5, 16, 23, -55, DECK_Z), box(-4.5, 1.5, -23, -16, -55, DECK_Z),
-        # battery stops: a wall along one side keeps it centered side to side
-        # (its weight mustn't pull the ball over), small posts at the ends
-        # (gap in the middle for its wire)
-        box(BATTERY_X[0], BATTERY_X[1], -BATTERY[1] / 2 - 3, -BATTERY[1] / 2, -55, -50),
-        *[box(x0, x1, y0, y1, -55, -49) for x0, x1 in ((-33, BATTERY_X[0]), (BATTERY_X[1], 31))
-          for y0, y1 in ((-10, -6), (6, 10))],
-        box(31, 33, LASER_Y - 14, LASER_Y + 14, -68, DECK_Z),   # laser plate (front)
+        box(-4.4, 1.4, sy, BASE_Y - 0.5, BASE_Z, DECK_Z), box(-4.4, 1.4, -BASE_Y + 0.5, -sy, BASE_Z, DECK_Z),
+        # end stops (gap in the middle for the battery wire)
+        *[box(x0, x1, y0, y1, BASE_Z, BASE_Z + 5) for x0, x1 in ((BASE_X[0], BATTERY_X[0]),
+                                                                 (BATTERY_X[1], BASE_X[1]))
+          for y0, y1 in ((-12, -6), (6, 12))],
+        box(LASER_X, LASER_X + 2.5, LASER_Y - 14, LASER_Y + 14, -68, DECK_Z),   # laser plate
     ])
-    wells = [cyl_z(COIN_D, -55 - COINS_PER_WELL * 1.75 - 0.5, -54, x, y)
+    wells = [cyl_z(COIN_D, BASE_Z - COINS_PER_WELL * 1.75 - 0.5, BASE_Z + 1, x, y)
              for x in (-17, 14) for y in (-13.2, 13.2)]
-    screws = [cyl_z(M2_TAP, -49, DECK_Z + 0.1, x, y) for x, y in PENDULUM_SCREWS]
+    screws = [cyl_z(M2_TAP, DECK_Z - 8, DECK_Z + 0.1, x, y) for x, y in PENDULUM_SCREWS]
     return body - union(wells + screws)
 
 
 def pendulum_top():
     body = union([
-        box(-35, 32, -23, 23, DECK_Z, DECK_Z + 2),           # deck (BNO085 on top)
-        box(HORN_FACE_X - 1.6, HORN_FACE_X + 2.4, -12, 12, DECK_Z, HORN_LEN / 2 + 1.5),  # front arm
-        box(-35, -31, -10, 10, DECK_Z, 7),                   # rear arm (bearing)
+        box(BASE_X[0] - 2, BASE_X[1], -BASE_Y + 0.5, BASE_Y - 0.5, DECK_Z, DECK_Z + 2.5),  # deck
+        box(HORN_FACE_X - 1.6, HORN_FACE_X + 3.4, -12, 12, DECK_Z, HORN_LEN / 2 + 1.5),   # front arm
+        box(-36, -31, -10, 10, DECK_Z, 7),                                                # rear arm
         # ribs where the arms meet the deck (everything hangs from these joints)
-        box(HORN_FACE_X + 2.4, HORN_FACE_X + 5.4, -12, 12, DECK_Z + 2, DECK_Z + 5),
-        box(-31, -28, -10, 10, DECK_Z + 2, DECK_Z + 5),
+        box(HORN_FACE_X + 3.4, HORN_FACE_X + 8.4, -12, 12, DECK_Z + 2.5, DECK_Z + 5.5),
+        box(HORN_FACE_X + 3.4, HORN_FACE_X + 5.9, -12, 12, DECK_Z + 5.5, DECK_Z + 9),
+        box(-31, -26, -10, 10, DECK_Z + 2.5, DECK_Z + 5.5),
+        box(-31, -28.5, -10, 10, DECK_Z + 5.5, DECK_Z + 9),
     ])
     holes = [
         # horn: a cross-shaped recess (it can't turn in it), a hole for the
         # hub/screwdriver, and screw slots along the long arms (the horn's
         # screws self-tap into the slot's sides wherever its holes land)
         horn_shape(HORN_FACE_X - 2, HORN_FACE_X),
-        cyl_x(8.5, HORN_FACE_X - 2, HORN_FACE_X + 3),
+        cyl_x(8.5, HORN_FACE_X - 2, HORN_FACE_X + 4),
         *[slot_x(1.3, HORN_FACE_X - 2, HORN_FACE_X + 3, s * 12.0, 3.5) for s in (-1, 1)],
-        cyl_x(BEARING_PRESS, -36, -30),                      # rear bearing
-        *[cyl_z(M2_CLEAR, DECK_Z - 1, DECK_Z + 3, x, y) for x, y in PENDULUM_SCREWS],
+        cyl_x(BEARING_PRESS, -37, -30),                      # rear bearing
+        *[cyl_z(M2_CLEAR, DECK_Z - 1, DECK_Z + 4, x, y) for x, y in PENDULUM_SCREWS],
     ]
     return body - union(holes)
 
@@ -254,29 +262,27 @@ def hub(door):
 
 
 # ---------- covers over the boards on the yoke's back ----------
-COVER_WALL = 1.6
+COVER_WALL = 2.4   # 1.6 mm hooks snapped: thicker walls, no hooks
 FEATHER_COVER_SCREWS = [(20.0, 3.45), (52.0, 3.45)]   # (y, z) on the spine
 
 
 def board_cover(y0, y1, z_in, z_top, depth, screws=(), tie_slots=()):
     """A tunnel over a board on the back of the spine. Open at both ends (wires,
-    USB). It hooks over the spine's top edge (z_top) and is held by M2 screws
-    through tabs at `screws`, and/or by the board's zip ties, which go over the
-    lid (the walls are notched where a tie comes out of its slot)."""
+    USB). Held by M2 screws through tabs at `screws` and/or by the board's zip
+    ties, which go over the lid (the walls are notched where a tie comes out
+    of its slot). (A thin hook over the spine's edge snapped in a test print.)"""
     sx0, sx1 = SPINE_X
     w = COVER_WALL
     x_in = sx0 - depth
     body = (box(x_in - w, sx0, y0, y1, z_in - w, z_top + w)
             - box(x_in, sx0 + 1, y0 - 1, y1 + 1, z_in, z_top))
-    body = body + box(sx0, sx1 + w, y0, y1, z_top, z_top + w)      # hook: over the top edge
-    body = body + box(sx1, sx1 + w, y0, y1, z_top - 5, z_top + w)  # ...and down the front
     for y, z in screws:
         body = body + box(sx0 - 2, sx0, y - 3.5, y + 3.5, z - 3.5, z + 3.5)
     for y, z in screws:
         body = body - cyl_x(M2_CLEAR, sx0 - 3, sx0 + 1, y, z)
     for c0, c1 in tie_slots:
         body = body - box(x_in, sx0 + 1, c0, c1, z_in - w - 1, z_in)
-        body = body - box(x_in, sx1 + w + 1, c0, c1, z_top - 6, z_top + w + 1)
+        body = body - box(x_in, sx0 + 1, c0, c1, z_top, z_top + w + 1)
     return body
 
 
@@ -288,7 +294,7 @@ def feather_cover():
 
 
 def driver_cover():
-    """Over the motor driver. Held by its hook and its zip ties over the lid."""
+    """Over the motor driver. Held by the driver's zip ties over the lid."""
     return board_cover(-39, -12, -6.5, 20, 9.5, tie_slots=[(-28, -23)])
 
 
@@ -311,14 +317,14 @@ def yoke_parts():
 
 def pendulum_parts():
     return {
-        "battery": box(BATTERY_X[0], BATTERY_X[1], -BATTERY[1] / 2, BATTERY[1] / 2, -55, -55 + BATTERY[2]),
-        "quarters": union([cyl_z(24.26, -54.5 - COINS_PER_WELL * 1.75, -54.5, x, y)
+        "battery": box(-BATTERY[0] / 2, BATTERY[0] / 2, -BATTERY[1] / 2, BATTERY[1] / 2, BASE_Z, BASE_Z + BATTERY[2]),
+        "quarters": union([cyl_z(24.26, BASE_Z + 0.5 - COINS_PER_WELL * 1.75, BASE_Z + 0.5, x, y)
                            for x in (-17, 14) for y in (-13.2, 13.2)]),
-        "BNO085": box(-2 - BNO[0] / 2, -2 + BNO[0] / 2, -BNO[1] / 2, BNO[1] / 2, -35, -32),
-        "laser": box(33, 36, LASER_Y - LASER[0] / 2, LASER_Y + LASER[0] / 2,
+        "BNO085": box(-2 - BNO[0] / 2, -2 + BNO[0] / 2, -BNO[1] / 2, BNO[1] / 2, DECK_Z + 2.5, DECK_Z + 5.5),
+        "laser": box(LASER_X + 2.5, LASER_X + 5.5, LASER_Y - LASER[0] / 2, LASER_Y + LASER[0] / 2,
                      LASER_Z - LASER[1] / 2, LASER_Z + LASER[1] / 2),
         "horn": horn_shape(HORN_FACE_X - 2, HORN_FACE_X),
-        "rear bearing": cyl_x(8, -35, -31) - cyl_x(3.05, -36, -30),
+        "rear bearing": cyl_x(8, -36, -32) - cyl_x(3.05, -37, -31),
     }
 
 
