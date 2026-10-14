@@ -164,3 +164,12 @@ hotspot password in settings.toml (typing it by hand in the REPL connected).
 After fixing it the Feather joins by itself at 172.20.10.3.
 `python -m scripts.upload --host 172.20.10.3` sent all 10 files (code, robot,
 remote, mlp, bno_fast, brain/) on battery, and the Feather restarted with them.
+
+## Printed parts fit check (Oct 14)
+
+Pendulum v2 (two parts) and the door hub, PLA: both 693ZZ bearings press in
+(door hub and the pendulum's rear arm), 6 quarters fit a well, the cross horn
+sits in its cross recess without turning but a little loose (fine: its screws
+clamp it; a drop of superglue if it still wiggles). Battery measured 61 x 37 x
+7 mm (the earlier 60 x 28 x 17 was wrong) -> pendulum v3. A 3 mm post (v1) and
+a 1.6 mm cover hook snapped -> v3 uses nothing under 4 mm for load, no hooks.
