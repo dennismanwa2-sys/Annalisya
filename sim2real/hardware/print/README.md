@@ -42,8 +42,8 @@ frame parts much tougher. Ask staff if the printer has a "Strength" or
    servo's spline with the servo centered, then push the second dowel pin in from
    behind, through the rear bearing, into the yoke.
 5. Tape the Feather (pins up, USB-C toward the door) and the motor driver on the
-   back of the yoke; plug the jumper wires on. Hook each cover over the yoke's
-   top edge and swing it down over its board; zip-tie through the slots, over
+   back of the yoke; plug the jumper wires on. Put each cover over its board;
+   zip-tie through the slots, over
    the cover's lid (the walls have notches for the ties). Feather cover: also 2
    M2x6 screws through its tabs. Wrap the battery in one layer of electrical
    tape. Zip-tie the wires along the yoke; leave slack only where they go to
