@@ -155,3 +155,12 @@ the brain does).
 Measured for the frame: body 22 x 11 mm (pocket kept at 22.8 x 12.2 + 0.4),
 shaft 16 mm from the far end, ear underside to bottom 17 mm, ears 31.5-32 mm
 tip to tip, cross horn 36 x 18 mm. Battery 60 x 28 x 17 mm.
+
+## WiFi file updates (Oct 14)
+
+`settings.toml` on CIRCUITPY joins the iPhone hotspot (Maximize Compatibility
+on). First tries failed with `ConnectionError: Unknown failure 2`: a typo in the
+hotspot password in settings.toml (typing it by hand in the REPL connected).
+After fixing it the Feather joins by itself at 172.20.10.3.
+`python -m scripts.upload --host 172.20.10.3` sent all 10 files (code, robot,
+remote, mlp, bno_fast, brain/) on battery, and the Feather restarted with them.

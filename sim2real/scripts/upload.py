@@ -1,7 +1,8 @@
 """Send the Feather's files over WiFi instead of the USB cable.
 
     python -m scripts.upload --password YOURPASSWORD
-    python -m scripts.upload --password YOURPASSWORD --host 172.20.10.5
+    python -m scripts.upload --password YOURPASSWORD --host 172.20.10.3
+    python -m scripts.upload --host 172.20.10.3    (password saved with setx, see --help)
 
 Uses CircuitPython's built-in WiFi file access ("web workflow"). Once, with the
 USB cable: put settings.toml on CIRCUITPY (see hardware/settings.toml.example)
@@ -13,6 +14,7 @@ code.py goes last: the Feather restarts with the new code when it arrives.
 
 import argparse
 import base64
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -30,11 +32,15 @@ def put(host, password, remote_path, data=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--password", required=True, help="CIRCUITPY_WEB_API_PASSWORD from settings.toml")
+    parser.add_argument("--password", default=os.environ.get("CIRCUITPY_WEB_API_PASSWORD"),
+                        help="CIRCUITPY_WEB_API_PASSWORD from settings.toml (or set it once on the laptop: "
+                             'setx CIRCUITPY_WEB_API_PASSWORD "..." and open a new PowerShell)')
     parser.add_argument("--host", default="circuitpython.local",
                         help="the Feather's address (Thonny prints it at start), if the name doesn't work")
     parser.add_argument("--only", nargs="*", help="send only these files (e.g. code.py)")
     args = parser.parse_args()
+    if not args.password:
+        parser.error("give --password, or set CIRCUITPY_WEB_API_PASSWORD on the laptop (see --help)")
 
     jobs = [(name, HARDWARE / name) for name in FILES]
     jobs += [(f"brain/{p.name}", p) for p in sorted((HARDWARE / "brain").iterdir()) if p.is_file()]
