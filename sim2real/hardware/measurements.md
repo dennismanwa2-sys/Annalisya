@@ -191,3 +191,7 @@ goals_smooth4 hits its targets as often with 4x less jitter. Exported to
 `hardware/brain/` as the Feather's brain (its own math matches PyTorch to
 0.0000002). The old brain is kept in `hardware/brain_old/`: to go back, copy
 it over `hardware/brain/` and upload.
+
+On the Feather (code.py option 10, Oct 15): MATCH (motor commands off by
+0.000001); brain 3.5 ms, bump sense 4.6 ms (ulab); full step 15.3 ms of the
+20 ms budget -> fits.
