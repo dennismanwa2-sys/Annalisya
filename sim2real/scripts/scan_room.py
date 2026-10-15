@@ -80,22 +80,23 @@ def run(method, seed, seconds, n_targets):
     if method == "touch":
         explore(ball, seconds, rng)
     else:
-        _, scanner = explore_by_sight(ball, seconds, rng)
-        extra = f" (laser readings used {scanner.used}, floor glimpses thrown away {scanner.floor_rejected})"
+        _, scanner = explore_by_sight(ball, seconds, rng, match=(method == "match"))
+        extra = f" (scans lined up: {len(scanner.corrections)})" if method == "match" else ""
     explore_bumps = ball.true_bumps
+    drift = np.linalg.norm(ball.true_map_position() - [ball.odometry.x, ball.odometry.y])
     found, n = found_share(ball, visited[::10])
     errors = wall_errors(ball, objects, True)
     accurate = float(np.mean(errors < 0.15)) if len(errors) else 0.0
     targets = [ball.to_map(p) for p in pick_targets(np.random.default_rng(100 + seed), objects, True, n_targets)]
     reached, bumps, _ = errands(ball, targets, use_map=True)
-    print(f"  {method:5}: found {found:4.0%} of {n} edge points, map {accurate:4.0%} accurate "
+    print(f"  {method:5}: position off by {drift:.2f} m, found {found:4.0%} of {n} edge points, map {accurate:4.0%} accurate "
           f"({len(errors)} wall squares), hit things {explore_bumps:3d} times exploring; "
           f"errands: reached {reached}/{len(targets)}, hit things {bumps} times{extra}")
     return ball, objects, targets
 
 
 def draw(panels, out):
-    fig, axes = plt.subplots(1, 2, figsize=(15, 7.5))
+    fig, axes = plt.subplots(1, len(panels), figsize=(7.5 * len(panels), 7.5))
     for ax, (title, ball, targets) in zip(axes, panels):
         state = ball.map.state()
         n, cell = ball.map.n, ball.map.cell
@@ -129,10 +130,11 @@ def main():
     panels = []
     for seed in args.seeds:
         print(f"Room seed {seed}, exploring {args.explore:.0f} s:")
-        for method in ("touch", "sight"):
+        for method in ("touch", "sight", "match"):
             ball, _, targets = run(method, seed, args.explore, args.targets)
             if seed == args.seeds[0]:
-                panels.append((f"By {method}", ball, targets))
+                title = {"touch": "By touch", "sight": "By laser", "match": "By laser + scan matching"}[method]
+                panels.append((title, ball, targets))
     out = Path("outputs") / "scan_map.png"
     out.parent.mkdir(exist_ok=True)
     draw(panels, out)

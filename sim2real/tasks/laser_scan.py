@@ -67,7 +67,7 @@ def floor_reach(down, height):
 class Scanner:
     """Adds laser readings to the ball's map as it moves."""
 
-    def __init__(self, ball, rng):
+    def __init__(self, ball, rng, match=True):
         self.ball = ball
         self.laser = Laser(ball.env.unwrapped, rng)
         self.height = ball.radius + LASER_MOUNT[2]
@@ -75,6 +75,9 @@ class Scanner:
         self.down = [robot.obs_names.index(f"gravity_{a}") for a in "xyz"]
         self.used = self.floor_rejected = 0
         self.steps = 0
+        self.buffer = None
+        self.match = match
+        self.corrections = []
 
     def step(self, target, mask):
         hit = self.ball.step(target, mask)
@@ -90,23 +93,105 @@ class Scanner:
                 c, s = np.cos(o.heading), np.sin(o.heading)
                 x = o.x + c * LASER_MOUNT[0] - s * LASER_MOUNT[1]
                 y = o.y + s * LASER_MOUNT[0] + c * LASER_MOUNT[1]
-                self.ball.map.laser_ray(x, y, o.heading, reading, LASER_MAX)
+                if self.buffer is not None:   # during a scan: kept until it's matched
+                    self.buffer.append((x, y, o.heading, reading))
+                else:
+                    self.ball.map.laser_ray(x, y, o.heading, reading, LASER_MAX)
                 self.used += 1
             else:
                 self.floor_rejected += 1
         return hit
 
     def scan(self, direction=1):
-        """One full circle (by the heading estimate). Returns True if it bumped."""
+        """One full circle (by the heading estimate), then line the scan up with
+        the map (correcting the position estimate) and add it. Returns True if
+        it bumped."""
         start = self.ball.odometry.heading
+        self.buffer, bumped = [], False
         for _ in range(round(15 / 0.02)):  # give up after 15 s
             if self.step(*goal(speed=SCAN_SPEED, turn=direction * SCAN_TURN)):
                 self.ball.mark_bump()
                 self.ball.back_off()
-                return True
+                bumped = True
+                break
             if abs(self.ball.odometry.heading - start) >= 2 * np.pi:
-                return False
-        return False
+                break
+        rays, self.buffer = self.buffer, None
+        if self.match:
+            rays = self.line_up(rays)
+        for x, y, heading, reading in rays:
+            self.ball.map.laser_ray(x, y, heading, reading, LASER_MAX)
+        return bumped
+
+    def line_up(self, rays):
+        """Scan matching: find the small shift and turn that puts this scan's
+        hits on the walls the map already has. If it's clearly better than no
+        change, correct the position estimate and the scan with it."""
+        o = self.ball.odometry
+        dx, dy, dturn = match_scan(self.ball.map, rays, (o.x, o.y))
+        if dx == dy == dturn == 0:
+            return rays
+        self.corrections.append((dx, dy, dturn))
+        center = np.array([o.x, o.y])
+        o.x, o.y = center + (dx, dy)
+        o.heading += dturn
+        if o.heading_offset is not None:
+            o.heading_offset -= dturn
+        return [moved(r, center, dx, dy, dturn) for r in rays]
+
+
+def moved(ray, center, dx, dy, dturn):
+    """A ray turned by dturn around `center`, then shifted by (dx, dy)."""
+    x, y, heading, reading = ray
+    c, s = np.cos(dturn), np.sin(dturn)
+    px, py = x - center[0], y - center[1]
+    return (center[0] + c * px - s * py + dx, center[1] + s * px + c * py + dy,
+            heading + dturn, reading)
+
+
+def wall_likeness(bump_map):
+    """For every map square: 2 on a known wall, 1 next to one, 0.5 two away.
+    Also returns how many wall squares the map has."""
+    from brain.bump_map import WALL
+    wall = (bump_map.state() == WALL).astype(np.float32)
+
+    def grow(a):
+        return np.maximum.reduce([a] + [np.roll(a, sh, ax) for ax in (0, 1) for sh in (-1, 1)])
+    one = grow(wall)
+    two = grow(one)
+    return wall + 0.5 * one + 0.5 * two, int(wall.sum())
+
+
+def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=8, min_hits=12, min_walls=25):
+    """Best (dx, dy, dturn) for a scan, or (0, 0, 0) if there's not enough to
+    match against or no clear improvement. Tries every turn from -8 to +8
+    degrees (1 degree steps) and every shift up to 15 cm (2.5 cm steps)."""
+    hits = np.array([(x + r * np.cos(h), y + r * np.sin(h)) for x, y, h, r in rays if r < LASER_MAX - 1e-6])
+    likeness, walls = wall_likeness(bump_map)
+    if len(hits) < min_hits or walls < min_walls:
+        return 0.0, 0.0, 0.0
+    shifts = np.arange(-max_shift, max_shift + 1e-9, 0.025)
+    sx, sy = [a.ravel() for a in np.meshgrid(shifts, shifts)]
+    rel = hits - center
+    n, cell, origin = bump_map.n, bump_map.cell, bump_map.origin
+    best = (-1.0, 0.0, 0.0, 0.0)
+    base = None
+    for turn in np.radians(np.arange(-max_turn_deg, max_turn_deg + 1)):
+        c, s = np.cos(turn), np.sin(turn)
+        p = np.stack([c * rel[:, 0] - s * rel[:, 1], s * rel[:, 0] + c * rel[:, 1]], 1) + center
+        i = np.clip(np.floor((p[None, :, 0] + sx[:, None]) / cell).astype(int) + origin, 0, n - 1)
+        j = np.clip(np.floor((p[None, :, 1] + sy[:, None]) / cell).astype(int) + origin, 0, n - 1)
+        score = likeness[i, j].sum(axis=1)
+        k = int(np.argmax(score))
+        if score[k] > best[0]:
+            best = (float(score[k]), float(sx[k]), float(sy[k]), float(turn))
+        if abs(turn) < 1e-9:
+            base = float(score[np.argmin(sx ** 2 + sy ** 2)])
+    gain = best[0] - base
+    # Only trust a clear improvement (at least a fifth of the hits better placed).
+    if gain < 0.2 * len(hits):
+        return 0.0, 0.0, 0.0
+    return best[1], best[2], best[3]
 
 
 def frontier(ball, here, min_gap=0.6):
@@ -128,10 +213,10 @@ def frontier(ball, here, min_gap=0.6):
     return None if not np.isfinite(d[k]) else points[k]
 
 
-def explore_by_sight(ball, seconds, rng):
+def explore_by_sight(ball, seconds, rng, match=True):
     """Scan, roll to the nearest edge of what it has seen (planning around the
     walls it knows), scan again. Returns the number of bumps it felt."""
-    scanner = Scanner(ball, rng)
+    scanner = Scanner(ball, rng, match=match)
     steps0 = round(seconds / 0.02)
     bumps = 0
     while scanner.steps < steps0:
