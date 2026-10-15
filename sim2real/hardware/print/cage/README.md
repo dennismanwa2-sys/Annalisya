@@ -4,7 +4,7 @@ A soccer-ball cage around the hamster ball, so the ball rolls on the cage and
 the plastic stays scratch-free outside. Made by `python -m scripts.make_cage`.
 Picture: `cage_parts.png`.
 
-- 206 mm across (the hamster ball is ~180 mm); about 160 g in all.
+- 200 mm across (the hamster ball is ~180 mm); about 150 g in all.
 - Two halves held by two stretchy TPU bands, one at each end of the axle.
   Take the bands off and the halves pull apart, so you can lift the ball out and clean.
 - 6 TPU pads (in 3 opposite pairs of pentagons) press lightly on the hamster
@@ -22,7 +22,7 @@ assume 180 mm.
 
 | Part | Qty | Material | How |
 |---|---|---|---|
-| `cage_half_a.stl` + `cage_half_b.stl` (or `cage_half.stl` twice) | 1 each | PETG | One half per plate. A and B are the same shape, only the pad dimples sit in different pentagons; either option makes a matching pair. Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
+| `cage_half_a.stl`, `cage_half_b.stl` | 1 each | PETG | One half per plate (they're the same part, so either file twice works too). Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
 | `cage_pad.stl` | 6 (+1 spare) | TPU 95A | Flat side down, no supports. **2 perimeters, 15% gyroid infill**, 3 top / 3 bottom layers, 20-30 mm/s. Less infill = squishier. |
 | `cage_band.stl` | 2 (+2 spare) | TPU 95A | Flat, 100% infill. |
 | `cage_pin.stl` | 4 | PETG | Standing up. |
@@ -55,7 +55,7 @@ Simulation (Oct 15, best of several motor settings):
 | | plain ball | caged |
 |---|---|---|
 | climbs slopes up to | ~10° | ~6° |
-| 0 → 0.5 m/s | 0.27 s | 0.89 s |
+| 0 → 0.5 m/s | 0.27 s | 0.88 s |
 
 The bigger, heavier ball is slower to speed up. Paths, pavement and short grass
 are fine; long grass and hills will be hard. The driving brain was trained on

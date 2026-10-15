@@ -4,14 +4,15 @@ Run from the sim2real folder:
     python -m scripts.make_cage
     python -m scripts.make_cage --shell-d 181.5     # after measuring the ball
 
-Writes hardware/print/cage/: cage_half.stl (PETG, print it TWICE: the two
-halves are the same part, one turned around), and
+Writes hardware/print/cage/: cage_half_a.stl, cage_half_b.stl (PETG; the same
+part, one turned around, so either file printed twice works too), and
 cage_pad.stl, cage_band.stl (TPU), cage_pin.stl (PETG), plus
 cage_parts.png. Coordinates as in make_frame.py: x forward, y along the axle
 (toward the door), z up, origin at the ball's center.
 
 How it works:
-  - 206 mm across (a half fits the 210 mm bed of the MK3S / MK4). The ball now
+  - 200 mm across (a half fits the 210 mm bed of the MK3S / MK4 with room
+    for supports and brim). The ball now
     rolls on the cage, so the hamster ball itself never touches the ground.
   - Two halves meet at a seam that contains the axle. They are held by two TPU
     bands, one at each end of the axle (stretch over the T-posts, no tools).
@@ -28,11 +29,11 @@ How it works:
   - The pentagons are placed so the seam never crosses one (pads stay whole).
 
 Simulation check (Oct 15, best of several motor settings): plain ball
-climbs ~10 degree slopes and reaches 0.5 m/s in 0.27 s; caged (206 mm, +160 g)
-climbs ~6 degrees and needs 0.89 s. Fine on paths and pavement; long grass
+climbs ~10 degree slopes and reaches 0.5 m/s in 0.27 s; caged (200 mm, +140 g)
+climbs ~6-7 degrees and needs 0.88 s. Fine on paths and pavement; long grass
 and hills will be hard.
 
-Print: cage_half twice in PETG, seam face down on the bed, organic (tree) supports for
+Print: halves in PETG, seam face down on the bed, organic (tree) supports for
 the top of the dome. Pads and bands in TPU (95A): 2 perimeters, 15%
 gyroid infill for squishy pads; 20-30 mm/s.
 """
@@ -49,7 +50,7 @@ from scripts.make_frame import save_stl
 OUT = Path("hardware/print/cage")
 
 SHELL_OUTER_D = 180.0      # MEASURE: string around the ball's middle, length / 3.1416
-CAGE_R = 103.0             # outside of the cage (206 mm: fits the 210 mm bed)
+CAGE_R = 100.0             # outside of the cage (200 mm: fits the 210 mm bed, with room)
 T = 4.0                    # strut depth (toward the center)
 W = 4.0                    # strut width
 BAND = 5.0                 # solid band on each side of the seam
@@ -190,9 +191,11 @@ def pad(verts, ring, shell_r):
     flange = pyramid(face_poly(verts, ring, W / 2 - FLANGE)) ^ shell(CAGE_R, CAGE_R - FLANGE_T)
     lip_poly = face_poly(verts, ring, W / 2 - LIP)
     rim = min((q / np.linalg.norm(q)) @ c for q in lip_poly)          # cos of the lip's angle
-    bottom = shell_r - PRELOAD                                        # flat underside = the foot
-    lip_rim = (CAGE_R - T) * rim - bottom
-    assert lip_rim >= 1.2, f"the hamster ball is too big for this cage (pad lip {lip_rim:.1f} mm)"
+    # Flat underside = the foot: presses PRELOAD into the ball, or a bit more if
+    # the lip needs room (it must stay >= 1.2 mm thick at its rim).
+    bottom = min(shell_r - PRELOAD, (CAGE_R - T) * rim - 1.2)
+    squeeze = shell_r - bottom
+    assert squeeze <= 2.0, f"the hamster ball is too big for this cage (pads squeeze {squeeze:.1f} mm)"
     lip = (pyramid(lip_poly) ^ ball(CAGE_R - T)).trim_by_plane(tuple(c), bottom)
     m = (core + flange + lip).trim_by_plane(tuple(c), bottom)
     return m, c, bottom
@@ -250,11 +253,11 @@ def main():
     # Print orientation: seam face down, long (axle) direction along the bed's 250 mm side.
     a_flat = a.rotate((0, -90, 0)).rotate((0, 0, 90))
     b_flat = b.rotate((0, 90, 0)).rotate((0, 0, 90))
-    for name, m in [("cage_half", a_flat)]:
+    for name, m in [("cage_half_a", a_flat), ("cage_half_b", b_flat)]:
         s = size(m)
         assert s[0] <= 250 and s[1] <= 210 and s[2] <= 210, f"{name} too big for the bed: {s}"
         save_stl(m, OUT / f"{name}.stl")
-        print(f"  {name} (x2): {s[0]:.0f} x {s[1]:.0f} x {s[2]:.0f} mm, ~{m.volume() / 1000 * PETG:.0f} g PETG")
+        print(f"  {name}: {s[0]:.0f} x {s[1]:.0f} x {s[2]:.0f} mm, ~{m.volume() / 1000 * PETG:.0f} g PETG")
     save_stl(pad_flat, OUT / "cage_pad.stl")
     print(f"  cage_pad (x6): {size(pad_flat).round(0)} mm, ~{pad_flat.volume() / 1000 * TPU:.1f} g TPU solid")
     band_m = band()
