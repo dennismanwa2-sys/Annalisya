@@ -17,6 +17,7 @@ Ball -> laptop (to whoever sent the last message), every 5 steps (0.1 s):
                 saw), motor command, steer command, bump chance
   During a hand scan, also every new laser reading (~3-30 a second):
     b"SCAN", sequence number, heading (degrees), distance (m, -1 = nothing)
+  and if the scan fails (the WiFi program keeps running): b"SERR" + the error
 
 Safety: no message for 1 s -> goal becomes "stop"; for 3 s -> motors off. A
 felt bump holds "stop" for 1 s. Tipping over turns the motors off.
@@ -96,10 +97,14 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
                     if mode != scanning:
                         if scanning:
                             scanner.stop()
+                        scanning = None
                         if mode:
-                            scanner.start(mode)
-                            log("  Hand scan:", mode)
-                        scanning = mode or None
+                            try:
+                                scanner.start(mode)
+                                scanning = mode
+                                log("  Hand scan:", mode)
+                            except Exception as error:  # tell the laptop, keep running
+                                scan_error(sock, addr, error, log)
                     continue
                 if msg.get("stop"):
                     if active:
@@ -144,7 +149,12 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
                 frame = ball.frame(dt)
                 drive = steer = chance = 0.0
                 if scanning and peer is not None:
-                    reading = scanner.read()
+                    try:
+                        reading = scanner.read()
+                    except Exception as error:  # e.g. a loose cable: stop the scan only
+                        scan_error(sock, peer, error, log)
+                        scanner.stop()
+                        scanning, reading = None, None
                     if reading is not None:
                         try:
                             sock.sendto(b"SCAN" + struct.pack("<Iff", scan_seq, *reading), peer)
@@ -187,6 +197,16 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
             scanner.stop()
         hardware.stop()
         log("  Stopped. Bumps felt: %d." % bumps)
+
+
+def scan_error(sock, peer, error, log):
+    """A hand-scan problem: log it and send it to the laptop as b"SERR" + text."""
+    text = "%s: %s" % (type(error).__name__, error)
+    log("  Hand scan error:", text)
+    try:
+        sock.sendto(b"SERR" + text.encode()[:200], peer)
+    except OSError:
+        pass
 
 
 def unpack_scan(packet):

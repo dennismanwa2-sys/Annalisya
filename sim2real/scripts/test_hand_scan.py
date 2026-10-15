@@ -76,7 +76,27 @@ def main():
     server.join(10)
     ok = "readings" in result.stdout and " 0 readings" not in result.stdout and scanner.started is None
     print("PASS" if ok else "FAIL", "(the scan stopped when the laptop said so)" if ok else "")
-    return 0 if ok else 1
+
+    # A broken laser: the laptop must get the error, and the server keep running.
+    def broken():
+        raise OSError("No I2C device at address: 0x29")
+    sock2 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock2.bind(("127.0.0.1", remote.PORT + 1))
+    scanner2 = RoomScanner()
+    scanner2.read = broken
+    server2 = threading.Thread(target=remote.serve, daemon=True, kwargs=dict(
+        hardware=StillHardware(), sock=sock2, seconds=6, log=lambda *a: None,
+        brain_folder=str(HARDWARE / "brain"), scanner=scanner2))
+    server2.start()
+    import scripts.hand_scan as hs
+    hs.PORT = remote.PORT + 1
+    result2 = subprocess.run([sys.executable, "-c", "import sys, scripts.hand_scan as h; h.PORT = %d; "
+                              "sys.argv = ['x', '--host', '127.0.0.1', '--seconds', '3', '--no-live']; h.main()"
+                              % (remote.PORT + 1)], capture_output=True, text=True)
+    told = "0x29" in (result2.stdout + result2.stderr)
+    alive = server2.is_alive()
+    print("PASS" if told and alive else "FAIL", "(a broken laser is reported to the laptop; the WiFi program keeps running)")
+    return 0 if ok and told and alive else 1
 
 
 if __name__ == "__main__":

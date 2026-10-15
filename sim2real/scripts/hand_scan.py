@@ -103,6 +103,11 @@ def main():
                     packet, _ = sock.recvfrom(4096)
                 except (BlockingIOError, ConnectionResetError, OSError):
                     break
+                if packet[:4] == b"SERR":
+                    raise SystemExit("The Feather says the scan failed: "
+                                     + packet[4:].decode(errors="replace")
+                                     + "\n  Check the STEMMA QT cables (laser, motion sensor), "
+                                       "then unplug and replug the battery.")
                 parsed = unpack_scan(packet)
                 if parsed is None:
                     continue
