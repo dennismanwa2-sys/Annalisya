@@ -125,12 +125,13 @@ def main():
     parser.add_argument("--explore", type=float, default=180, help="seconds of exploring")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--targets", type=int, default=6)
+    parser.add_argument("--methods", nargs="+", default=["touch", "sight", "match"])
     args = parser.parse_args()
     torch.set_num_threads(2)
     panels = []
     for seed in args.seeds:
         print(f"Room seed {seed}, exploring {args.explore:.0f} s:")
-        for method in ("touch", "sight", "match"):
+        for method in args.methods:
             ball, _, targets = run(method, seed, args.explore, args.targets)
             if seed == args.seeds[0]:
                 title = {"touch": "By touch", "sight": "By laser", "match": "By laser + scan matching"}[method]

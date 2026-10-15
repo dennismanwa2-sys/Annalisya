@@ -162,10 +162,14 @@ def wall_likeness(bump_map):
     return wall + 0.5 * one + 0.5 * two, int(wall.sum())
 
 
-def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=8, min_hits=12, min_walls=25):
-    """Best (dx, dy, dturn) for a scan, or (0, 0, 0) if there's not enough to
-    match against or no clear improvement. Tries every turn from -8 to +8
-    degrees (1 degree steps) and every shift up to 15 cm (2.5 cm steps)."""
+def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=5, min_hits=25, min_walls=25):
+    """Best (dx, dy, dturn) for a scan, or (0, 0, 0) when it isn't sure.
+    Tries every turn from -5 to +5 degrees (1 degree steps; the motion
+    sensor's heading is already good) and every shift up to 15 cm (2.5 cm
+    steps). A wrong correction is worse than none, so it only corrects when:
+      - the scan has enough hits and the map enough walls to compare,
+      - the best fit is clearly better than no change, and
+      - no clearly different correction fits almost as well (ambiguous)."""
     hits = np.array([(x + r * np.cos(h), y + r * np.sin(h)) for x, y, h, r in rays if r < LASER_MAX - 1e-6])
     likeness, walls = wall_likeness(bump_map)
     if len(hits) < min_hits or walls < min_walls:
@@ -174,24 +178,27 @@ def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=8, min_hits=
     sx, sy = [a.ravel() for a in np.meshgrid(shifts, shifts)]
     rel = hits - center
     n, cell, origin = bump_map.n, bump_map.cell, bump_map.origin
-    best = (-1.0, 0.0, 0.0, 0.0)
-    base = None
+    results = []  # (score, dx, dy, turn) for every candidate
     for turn in np.radians(np.arange(-max_turn_deg, max_turn_deg + 1)):
         c, s = np.cos(turn), np.sin(turn)
         p = np.stack([c * rel[:, 0] - s * rel[:, 1], s * rel[:, 0] + c * rel[:, 1]], 1) + center
         i = np.clip(np.floor((p[None, :, 0] + sx[:, None]) / cell).astype(int) + origin, 0, n - 1)
         j = np.clip(np.floor((p[None, :, 1] + sy[:, None]) / cell).astype(int) + origin, 0, n - 1)
         score = likeness[i, j].sum(axis=1)
-        k = int(np.argmax(score))
-        if score[k] > best[0]:
-            best = (float(score[k]), float(sx[k]), float(sy[k]), float(turn))
-        if abs(turn) < 1e-9:
-            base = float(score[np.argmin(sx ** 2 + sy ** 2)])
-    gain = best[0] - base
-    # Only trust a clear improvement (at least a fifth of the hits better placed).
-    if gain < 0.2 * len(hits):
+        results.append(np.stack([score, sx, sy, np.full_like(sx, turn)], 1))
+    results = np.concatenate(results)
+    base = results[(np.abs(results[:, 3]) < 1e-9) & (np.abs(results[:, 1]) < 1e-9)
+                   & (np.abs(results[:, 2]) < 1e-9), 0][0]
+    k = int(np.argmax(results[:, 0]))
+    score, dx, dy, turn = results[k]
+    if score - base < 0.3 * len(hits):
         return 0.0, 0.0, 0.0
-    return best[1], best[2], best[3]
+    # Ambiguous? Another candidate >7.5 cm or >2 degrees away scoring nearly as well.
+    far = (np.hypot(results[:, 1] - dx, results[:, 2] - dy) > 0.075) | \
+          (np.abs(results[:, 3] - turn) > np.radians(2.5))
+    if far.any() and results[far, 0].max() > score - 0.1 * (score - base):
+        return 0.0, 0.0, 0.0
+    return float(dx), float(dy), float(turn)
 
 
 def frontier(ball, here, min_gap=0.6):
