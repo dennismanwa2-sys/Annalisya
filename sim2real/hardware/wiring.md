@@ -29,3 +29,13 @@ Rules:
 To get (if you don't have them): Qwiic / STEMMA QT cables, 100 mm x 2 and
 150-200 mm x 1 (Adafruit, SparkFun); a JST-PH 2-pin battery extension cable;
 small zip ties (100 mm).
+
+## What we have (Oct 15)
+
+- STEMMA QT cables: 5, all 11.2 cm. Fine for Feather -> driver and BNO085 ->
+  laser; too short for driver -> BNO085 (needs 15 cm with the steering loop).
+- Battery wire: 11 cm + 1.9 cm plug; needs 17 cm with the loop.
+- Servo cable: 25.3 cm (plenty; coil the extra).
+
+To order: 1 x STEMMA QT / Qwiic cable 200 mm, 1 x JST-PH 2-pin battery
+extension (15-50 cm), small zip ties.
