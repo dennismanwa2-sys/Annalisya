@@ -28,6 +28,14 @@ acts (0-1 corrections per 2 minutes). Runs with 0 corrections still differed a
 lot from the same room without matching: the simulated runs aren't repeatable
 (tiny numeric differences grow), so a handful of rooms can't tell small
 improvements apart. Compare methods over many rooms (--seeds 0 1 ... 19).
+
+20 rooms (Oct 15, 120 s each, scans fixed to one full turn), paired per room
+against laser without matching:
+  careful matching: map accuracy 64% -> 79% (+15 +- 7 points, better in 15
+                    of 20 rooms), position error 0.41 -> 0.30 m (-0.11 +- 0.06)
+  eager matching:   accuracy +8 +- 7, position -0.09 +- 0.07 (weaker, noisier)
+  errands (reached, bumps): no clear difference for either.
+Careful matching stays on (the default).
 """
 
 import argparse
