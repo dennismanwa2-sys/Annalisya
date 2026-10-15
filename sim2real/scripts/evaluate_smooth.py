@@ -10,6 +10,15 @@ randomized worlds (8 s each; scored on the second half, like training).
               flips back and forth every step is 0.1 or more.
   flips       share of steps where the motor command's change reverses
               direction (up-down-up...): the buzzing pattern
+
+Results (Oct 15, 80 goals each, 400k training steps, --smooth = penalty on the
+change of the applied commands):
+  brain            on target   jitter   flips
+  goals_nolaser          83%    0.244     97%   (the brain on the Feather now)
+  goals_smooth1          77%    0.238     94%   (penalty too weak: still buzzes)
+  goals_smooth4          83%    0.059     67%   (same accuracy, 4x less jitter)
+goals_smooth4 is exported to hardware/brain_smooth4 (same inputs and layer
+sizes as the current brain, so it drops straight in).
 """
 
 import argparse

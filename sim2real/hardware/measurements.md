@@ -173,3 +173,20 @@ sits in its cross recess without turning but a little loose (fine: its screws
 clamp it; a drop of superglue if it still wiggles). Battery measured 61 x 37 x
 7 mm (the earlier 60 x 28 x 17 was wrong) -> pendulum v3. A 3 mm post (v1) and
 a 1.6 mm cover hook snapped -> v3 uses nothing under 4 mm for load, no hooks.
+
+## Smoother driving brain (simulation, Oct 15)
+
+The current brain (goals_nolaser) buzzes: its motor command changes by 0.24 per
+20 ms step and reverses direction 97% of the time. Retrained with a penalty on
+command changes (`scripts/train_goals.py --smooth`), tested on the same 80
+goals (`scripts/evaluate_smooth.py`):
+
+| brain | on target | jitter | flips |
+|---|---|---|---|
+| goals_nolaser (on the Feather now) | 83% | 0.244 | 97% |
+| goals_smooth1 | 77% | 0.238 | 94% |
+| goals_smooth4 | 83% | 0.059 | 67% |
+
+goals_smooth4 hits its targets as often with 4x less jitter. Exported to
+`hardware/brain_smooth4/` (the Feather's own math matches PyTorch to 0.0000002).
+Not on the Feather yet. To switch, copy it over `hardware/brain/` and upload.

@@ -2,12 +2,14 @@
 
 Run from the sim2real folder:
     python -m scripts.export_brain
+    python -m scripts.export_brain --run goals_smooth4 --out hardware/brain_smooth4
 
 Writes hardware/brain/: actor.bin/.json (the no-laser goal brain), bump.bin/
 .json (the bump sense), and check.json (a few real inputs from the simulation
 with the answers PyTorch gives, so the Feather can check its own math).
 """
 
+import argparse
 import json
 import struct
 from pathlib import Path
@@ -18,10 +20,7 @@ import torch
 from brain.bump import BumpDetector
 from tasks.sensor_goals import SensorGoals, load_goal_brain, sample_goal
 
-OUT = Path("hardware/brain")
-
-
-def export(state, name):
+def export(state, name, out):
     """Linear layers in order: W (n_out x n_in, row by row), then b; float32."""
     layers, values = [], []
     for key in sorted({k.rsplit(".", 1)[0] for k in state}, key=lambda k: int(k.split(".")[-1])):
@@ -29,21 +28,26 @@ def export(state, name):
         layers.append([w.shape[1], w.shape[0]])
         values += [w.ravel(), b]
     data = np.concatenate(values).astype("<f4")
-    (OUT / f"{name}.bin").write_bytes(data.tobytes())
-    (OUT / f"{name}.json").write_text(json.dumps({"layers": layers}))
+    (out / f"{name}.bin").write_bytes(data.tobytes())
+    (out / f"{name}.json").write_text(json.dumps({"layers": layers}))
     print(f"  {name}: layers {layers}, {data.size} numbers, {data.nbytes / 1024:.0f} KB")
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
-    env, goals, act = load_goal_brain("runs/goals_nolaser")
-    actor = torch.load("runs/goals_nolaser/brain.pt", weights_only=False)["actor"]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run", default="goals_nolaser", help="which trained goal brain (folder in runs/)")
+    parser.add_argument("--out", default="hardware/brain")
+    args = parser.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    env, goals, act = load_goal_brain(f"runs/{args.run}")
+    actor = torch.load(f"runs/{args.run}/brain.pt", weights_only=False)["actor"]
     actor = {k.removeprefix("net."): v for k, v in actor.items()}
     bump_config = json.loads(Path("runs/bump/config.json").read_text())
     bump_state = torch.load("runs/bump/detector.pt")
     print("Exporting:")
-    export(actor, "actor")
-    export({k.removeprefix("net."): v for k, v in bump_state.items()}, "bump")
+    export(actor, "actor", out)
+    export({k.removeprefix("net."): v for k, v in bump_state.items()}, "bump", out)
 
     # A few real inputs (from driving around in the simulation) and the answers.
     detector = BumpDetector(bump_config["obs_dim"])
@@ -65,7 +69,7 @@ def main():
                 "actor_in": brain_in.tolist(), "drive": action.tolist(),
                 "bump_in": bump_in.tolist(),
                 "bump": float(detector.probability(bump_in[None])[0])})
-    (OUT / "check.json").write_text(json.dumps(checks))
+    (out / "check.json").write_text(json.dumps(checks))
     print(f"  check.json: {len(checks)} test inputs with PyTorch's answers")
 
 
