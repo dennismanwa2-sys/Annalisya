@@ -7,12 +7,16 @@ everything the ball reports.
 Laptop -> ball (UDP port 5005, JSON, about 10 times a second):
     {"speed": 3.0, "turn": 0.3}     goal (rad/s of the motor, rad/s of turning)
     {"stop": true}                  stop driving (motors off)
+    {"scan": "normal" or "long"}    hand scan: send heading + laser distance
+    {"scan": false}                 stop the hand scan
 Ball -> laptop (to whoever sent the last message), every 5 steps (0.1 s):
     b"BALL", sequence number, then little-endian floats:
     status (8): time, goal speed, goal turn, bumps felt, battery volts (nan if
                 unknown), slowest step (ms), measured speed, measured turn
     5 records (15 each): the brain's newest frame (12 numbers, exactly what it
                 saw), motor command, steer command, bump chance
+  During a hand scan, also every new laser reading (~3-30 a second):
+    b"SCAN", sequence number, heading (degrees), distance (m, -1 = nothing)
 
 Safety: no message for 1 s -> goal becomes "stop"; for 3 s -> motors off. A
 felt bump holds "stop" for 1 s. Tipping over turns the motors off.
@@ -44,9 +48,11 @@ def open_network(log):
 
 
 def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_folder="brain",
-          light=None):
+          light=None, scanner=None):
     """Run until Ctrl+C (or `seconds`). battery: a function returning volts.
-    light: a function taking a color name, for the Feather's status light."""
+    light: a function taking a color name, for the Feather's status light.
+    scanner: for hand scans, has start(mode), stop(), and read() -> (heading
+    degrees, distance m or -1) for each new laser reading, else None."""
     light = light or (lambda color: None)
     if sock is None:
         sock = open_network(log)
@@ -59,6 +65,7 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
     active = False
     bumps, tipped, seq, slowest = 0, 0, 0, 0.0
     volts, next_battery = float("nan"), 0
+    scanning, scan_seq = None, 0
     records = []
     start = last = time.monotonic_ns()
     log("  Waiting for the laptop (scripts/remote.py). Ctrl+C to stop.")
@@ -84,6 +91,16 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
                     light("blue")
                     connected = True
                 peer, last_heard = addr, now
+                if "scan" in msg:  # hand scan on/off (not while driving)
+                    mode = msg["scan"] if scanner and not active else None
+                    if mode != scanning:
+                        if scanning:
+                            scanner.stop()
+                        if mode:
+                            scanner.start(mode)
+                            log("  Hand scan:", mode)
+                        scanning = mode or None
+                    continue
                 if msg.get("stop"):
                     if active:
                         hardware.stop()
@@ -100,6 +117,9 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
             if quiet > LINK_STOP_S or now < bump_until:
                 speed_goal = turn_goal = 0.0
             if quiet > LINK_OFF_S:
+                if scanning:
+                    scanner.stop()
+                    scanning = None
                 if active:
                     hardware.stop()
                     active = False
@@ -123,6 +143,14 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
             else:
                 frame = ball.frame(dt)
                 drive = steer = chance = 0.0
+                if scanning and peer is not None:
+                    reading = scanner.read()
+                    if reading is not None:
+                        try:
+                            sock.sendto(b"SCAN" + struct.pack("<Iff", scan_seq, *reading), peer)
+                        except OSError:
+                            pass
+                        scan_seq += 1
 
             # 4. Report every 5 steps.
             if battery and now >= next_battery:
@@ -155,8 +183,17 @@ def serve(hardware, battery=None, sock=None, seconds=None, log=print, brain_fold
     except KeyboardInterrupt:
         pass
     finally:
+        if scanning:
+            scanner.stop()
         hardware.stop()
         log("  Stopped. Bumps felt: %d." % bumps)
+
+
+def unpack_scan(packet):
+    """Laptop side: a hand-scan packet -> (seq, heading degrees, distance m or -1)."""
+    if packet[:4] != b"SCAN" or len(packet) != 16:
+        return None
+    return struct.unpack("<Iff", packet[4:])
 
 
 def unpack(packet):

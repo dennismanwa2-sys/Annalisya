@@ -536,6 +536,49 @@ def status_light():
     return show
 
 
+class HandScan:
+    """For remote.serve: the laser's distance and the BNO085's heading, for a
+    hand scan (scripts/hand_scan.py). Modes: "normal" (~30 readings a second,
+    the default chip settings) and "long" (~5 a second; slower and more
+    sensitive, reaches farther)."""
+
+    def __init__(self, fast):
+        self.fast = fast  # the bno_fast reader the Feather is already using
+
+    def start(self, mode):
+        from adafruit_bno08x import BNO_REPORT_GAME_ROTATION_VECTOR
+        imu().enable_feature(BNO_REPORT_GAME_ROTATION_VECTOR, 20_000)  # bno_fast reads it
+        chip = laser()
+        try:
+            chip.stop_continuous()
+        except Exception:
+            pass
+        if mode == "long":
+            chip.signal_rate_limit = 0.1
+            chip.measurement_timing_budget = 200_000
+        else:
+            chip.signal_rate_limit = 0.25
+            chip.measurement_timing_budget = 33_000
+        chip.start_continuous()
+        self.q0 = None
+
+    def read(self):
+        q = self.fast.quaternion
+        chip = laser()
+        if q is None or not getattr(chip, "data_ready", True):
+            return None
+        mm = chip.range
+        if self.q0 is None:
+            self.q0 = q
+        return heading_since(self.q0, q), (mm / 1000 if mm < 8000 else -1.0)
+
+    def stop(self):
+        try:
+            laser().stop_continuous()
+        except Exception:
+            pass
+
+
 def wifi_drive():
     """Status light: yellow = starting, green = WiFi up (waiting for the laptop),
     blue = laptop connected, blinking red = something went wrong."""
@@ -547,8 +590,14 @@ def wifi_drive():
         light = lambda color: None  # noqa: E731
     light("yellow")
     try:
+        try:
+            scanner = HandScan(fast_imu())
+            laser()  # is it plugged in?
+        except Exception as error:
+            print("  (no hand scan:", error, ")")
+            scanner = None
         remote.serve(robot.FeatherHardware(i2c, fast_imu(), need_motor=False), battery_reader(),
-                     light=light)
+                     light=light, scanner=scanner)
     except Exception as error:
         print("  Error:", error)
         for _ in range(30):  # blink red for a minute, then give up

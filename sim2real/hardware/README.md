@@ -35,6 +35,21 @@ Wiring (needs the Feather's headers soldered): encoder A -> D5, B -> D6,
 encoder power 3V and GND; servo signal -> D9; motor driver on the STEMMA QT
 chain, motor wires on its A terminals.
 
+## Hand scan: map a room with the laser (no motor needed)
+
+The Feather on battery, laptop on the same WiFi (BallRobot, or your hotspot).
+Put the Feather + laser on the notebook on the floor in the middle of the room
+(the laser at about the height it will have in the ball, pointing out over the
+edge), then from the sim2real folder:
+
+    python -m scripts.hand_scan --host 172.20.10.3            (hotspot address)
+    python -m scripts.hand_scan --host 172.20.10.3 --mode long
+
+and turn the notebook slowly in place, one full circle in 30-60 s. A live
+picture shows what the laser sees; real_logs/scan_<time>.png/.csv are saved.
+"long" mode measures slower and more sensitively (does it reach farther?).
+`python -m scripts.test_hand_scan` tests the whole chain on the laptop.
+
 ## Updating the code over WiFi (no cable)
 
 Once the Feather is inside the ball, update its files over WiFi instead:
