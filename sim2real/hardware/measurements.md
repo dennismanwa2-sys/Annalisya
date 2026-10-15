@@ -176,17 +176,18 @@ a 1.6 mm cover hook snapped -> v3 uses nothing under 4 mm for load, no hooks.
 
 ## Smoother driving brain (simulation, Oct 15)
 
-The current brain (goals_nolaser) buzzes: its motor command changes by 0.24 per
+The old brain (goals_nolaser) buzzes: its motor command changes by 0.24 per
 20 ms step and reverses direction 97% of the time. Retrained with a penalty on
 command changes (`scripts/train_goals.py --smooth`), tested on the same 80
 goals (`scripts/evaluate_smooth.py`):
 
 | brain | on target | jitter | flips |
 |---|---|---|---|
-| goals_nolaser (on the Feather now) | 83% | 0.244 | 97% |
+| goals_nolaser (old Feather brain) | 83% | 0.244 | 97% |
 | goals_smooth1 | 77% | 0.238 | 94% |
 | goals_smooth4 | 83% | 0.059 | 67% |
 
 goals_smooth4 hits its targets as often with 4x less jitter. Exported to
-`hardware/brain_smooth4/` (the Feather's own math matches PyTorch to 0.0000002).
-Not on the Feather yet. To switch, copy it over `hardware/brain/` and upload.
+`hardware/brain/` as the Feather's brain (its own math matches PyTorch to
+0.0000002). The old brain is kept in `hardware/brain_old/`: to go back, copy
+it over `hardware/brain/` and upload.

@@ -2,9 +2,9 @@
 
 Run from the sim2real folder:
     python -m scripts.export_brain
-    python -m scripts.export_brain --run goals_smooth4 --out hardware/brain_smooth4
+    python -m scripts.export_brain --run goals_nolaser --out hardware/brain_old
 
-Writes hardware/brain/: actor.bin/.json (the no-laser goal brain), bump.bin/
+Writes hardware/brain/: actor.bin/.json (the smooth no-laser goal brain, goals_smooth4), bump.bin/
 .json (the bump sense), and check.json (a few real inputs from the simulation
 with the answers PyTorch gives, so the Feather can check its own math).
 """
@@ -35,7 +35,7 @@ def export(state, name, out):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run", default="goals_nolaser", help="which trained goal brain (folder in runs/)")
+    parser.add_argument("--run", default="goals_smooth4", help="which trained goal brain (folder in runs/)")
     parser.add_argument("--out", default="hardware/brain")
     args = parser.parse_args()
     out = Path(args.out)
