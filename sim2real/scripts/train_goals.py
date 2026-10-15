@@ -5,6 +5,8 @@ Run from the sim2real folder:
     python -m scripts.train_goals --curiosity 0.2     # Brain GC: goals + curiosity bonus
     python -m scripts.train_goals --steps 20000       # quick smoke test
     python -m scripts.train_goals --resume            # continue (same options!)
+    python -m scripts.train_goals --no-laser --smooth 2 --name goals_smooth2
+                                                      # + penalty on jittery commands
 
 Every 8 s the ball gets a new practice goal ("roll at 4 rad/s", "turn left",
 "stop 30 cm from what's in front", ...). Hindsight relabeling turns misses into
@@ -45,6 +47,9 @@ def main():
     parser.add_argument("--no-randomize", action="store_true")
     parser.add_argument("--no-laser", action="store_true",
                         help="ball without the distance sensor (the real shell blocks it)")
+    parser.add_argument("--smooth", type=float, default=0.0,
+                        help="penalty on changing the motor/steer command from one step to the next "
+                             "(the real motor buzzes when it jitters)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--name", help="run folder name (default: goals or goals_curious)")
@@ -57,7 +62,7 @@ def main():
     run_dir = Path("runs") / (args.name or ("goals_curious" if args.curiosity > 0 else "goals"))
     run_dir.mkdir(parents=True, exist_ok=True)
     config = {"stage": args.stage, "memory": args.memory, "laser": not args.no_laser,
-              "randomize": not args.no_randomize, "curiosity": args.curiosity}
+              "randomize": not args.no_randomize, "curiosity": args.curiosity, "smooth": args.smooth}
     (run_dir / "config.json").write_text(json.dumps(config))
 
     env, goals = make_goal_env(args.stage, args.memory, config["randomize"], config["laser"])
@@ -85,6 +90,11 @@ def main():
             csv.writer(f).writerows([rows[0]] + [r for r in rows[1:] if int(r[0]) <= step])
         print(f"Resumed at step {step:,}")
 
+    # The newest frame ends with the last commands actually sent (after the slew
+    # limit): comparing them before and after a step gives how much it changed.
+    last_cmd = [(args.memory - 1) * frame + env.unwrapped.obs_names.index(f"last_{a}")
+                for a in env.unwrapped.body.actuators]
+
     def next_sensors(next_obs):
         return next_obs[..., (args.memory - 1) * frame:][..., :n_sensors]
 
@@ -93,6 +103,9 @@ def main():
         i, target, mask = buffer.sample(BATCH, SensorGoals.hindsight_target)
         reward = SensorGoals.reward(buffer.achieved[i], target, mask)
         o, a, n = buffer.tensors(i)
+        if args.smooth > 0:
+            change = n.numpy()[:, last_cmd] - o.numpy()[:, last_cmd]
+            reward = reward - args.smooth * (change ** 2).sum(-1)
         if args.curiosity > 0:
             raw = world_model.disagreement(o, a)
             reward_scale = 0.99 * reward_scale + 0.01 * raw.mean().item()
