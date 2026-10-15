@@ -22,7 +22,7 @@ assume 180 mm.
 
 | Part | Qty | Material | How |
 |---|---|---|---|
-| `cage_half.stl` | **2** | PETG | The two halves are the same part: print this file twice (one per plate). Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
+| `cage_half_a.stl` + `cage_half_b.stl` (or `cage_half.stl` twice) | 1 each | PETG | One half per plate. A and B are the same shape, only the pad dimples sit in different pentagons; either option makes a matching pair. Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
 | `cage_pad.stl` | 6 (+1 spare) | TPU 95A | Flat side down, no supports. **2 perimeters, 15% gyroid infill**, 3 top / 3 bottom layers, 20-30 mm/s. Less infill = squishier. |
 | `cage_band.stl` | 2 (+2 spare) | TPU 95A | Flat, 100% infill. |
 | `cage_pin.stl` | 4 | PETG | Standing up. |
