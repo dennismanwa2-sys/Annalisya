@@ -2,8 +2,9 @@
 rolls in small circles, like a one-beam lidar.
 
 A pendulum ball can't spin in place: it turns by rolling with the pendulum
-tilted, so a "scan" is one small circle (~35 cm across). The laser looks
-forward along the heading, so one circle sweeps it all the way around.
+tilted, so a "scan" is one small circle (~45 cm across), or a "shuffle" (a
+little forward, a little back, turning the same way: like a 3-point turn).
+The laser looks forward along the heading, so one turn sweeps it all around.
 
 The laser is modeled as it's mounted on the real robot: on the pendulum's
 front plate, 4.5 cm below the axle and 1.5 cm to the side, looking out through
@@ -25,7 +26,13 @@ from tasks.mapping import ROLL_SPEED, goal
 LASER_MOUNT = np.array([0.0375, 0.015, -0.045])   # m, in the pendulum's frame (frame design)
 LASER_MAX = 1.0                                   # m, what it reached through the shell (tests)
 FLOOR_MARGIN = 0.6                                # keep readings shorter than 60% of where the floor could be
-SCAN_SPEED, SCAN_TURN = 1.5, 0.9                  # rad/s motor, rad/s turning: a ~35 cm circle
+# How to turn around for a scan (tested, Oct 15, 6 rooms):
+#   circle:  speed 1.0, turn 1.2           -> 360 deg in 11.3 s, 45 cm across
+#   shuffle: forward/back every 0.8 s at 2.5, turn 1.2 -> 360 deg in 5.0 s, 43 cm (worst 55)
+# But a shuffle keeps speeding up and slowing down, so the pendulum leans and the
+# laser sees the floor more: a shuffle scan kept 50 readings (37% thrown away),
+# a circle 183 (20%). Circle by default; shuffle for tight spots.
+SCAN_STYLES = {"circle": (1.0, 1.2, None), "shuffle": (2.5, 1.2, 0.8)}
 
 
 class Laser:
@@ -102,19 +109,28 @@ class Scanner:
                 self.floor_rejected += 1
         return hit
 
-    def scan(self, direction=1):
+    def scan(self, direction=1, style="circle"):
         """One full circle (by the heading estimate), then line the scan up with
         the map (correcting the position estimate) and add it. Returns True if
         it bumped."""
-        start = self.ball.odometry.heading
+        last = self.ball.odometry.heading
+        turned = 0.0  # added up step by step (the heading wraps around at +-180 degrees)
         self.buffer, bumped = [], False
-        for _ in range(round(15 / 0.02)):  # give up after 15 s
-            if self.step(*goal(speed=SCAN_SPEED, turn=direction * SCAN_TURN)):
+        speed, turn, half = SCAN_STYLES[style]
+        for k in range(round(15 / 0.02)):  # give up after 15 s
+            if half is not None and (k // round(half / 0.02)) % 2:
+                speed_now = -speed  # shuffle: back up (still turning the same way)
+            else:
+                speed_now = speed
+            if self.step(*goal(speed=speed_now, turn=direction * turn)):
                 self.ball.mark_bump()
                 self.ball.back_off()
                 bumped = True
                 break
-            if abs(self.ball.odometry.heading - start) >= 2 * np.pi:
+            heading = self.ball.odometry.heading
+            turned += (heading - last + np.pi) % (2 * np.pi) - np.pi
+            last = heading
+            if abs(turned) >= 2 * np.pi:
                 break
         rays, self.buffer = self.buffer, None
         if self.match:
@@ -228,7 +244,7 @@ def frontier(ball, here, min_gap=0.6):
     return None if not np.isfinite(d[k]) else points[k]
 
 
-def explore_by_sight(ball, seconds, rng, match=True):
+def explore_by_sight(ball, seconds, rng, match=True, style="circle"):
     """Scan, roll to the nearest edge of what it has seen (planning around the
     walls it knows), scan again. Returns the number of bumps it felt.
     match: True / "strict" (careful scan matching), "loose", or False (none)."""
@@ -236,7 +252,7 @@ def explore_by_sight(ball, seconds, rng, match=True):
     steps0 = round(seconds / 0.02)
     bumps = 0
     while scanner.steps < steps0:
-        bumps += scanner.scan(direction=rng.choice([-1, 1]))
+        bumps += scanner.scan(direction=rng.choice([-1, 1]), style=style)
         o = ball.odometry
         here = np.array([o.x, o.y])
         target = frontier(ball, here)
