@@ -18,9 +18,16 @@ First results (Oct 15, 120 s, rooms 0-2), touch -> sight:
   accurate  42% / 79% / 50%  ->  55% / 56% / 72%
   bumps exploring  23 / 21 / 21  ->  13 / 9 / 21
   errands reached  4 / 5 / 3  ->  5 / 1 / 6 (of 6)
-Walls drawn from far away come out smeared/rotated when the heading estimate
-drifts, and in room 1 the map then blocked the errand paths. Next: align each
-new scan with the map (scan matching) to correct the drift.
+Walls drawn from far away come out smeared/rotated when the position estimate
+drifts, and in room 1 the map then blocked the errand paths.
+
+Scan matching (Oct 15): a loose version (correct whenever it scores better)
+gave 97-100% accurate maps in two rooms but once lined up wrong (position
+1 m off). The strict version (enough hits, clear gain, not ambiguous) rarely
+acts (0-1 corrections per 2 minutes). Runs with 0 corrections still differed a
+lot from the same room without matching: the simulated runs aren't repeatable
+(tiny numeric differences grow), so a handful of rooms can't tell small
+improvements apart. Compare methods over many rooms (--seeds 0 1 ... 19).
 """
 
 import argparse
