@@ -169,7 +169,8 @@ def main():
                 with open(args.log, "a") as f:
                     f.write(json.dumps(result) + "\n")
             if seed == args.seeds[0]:
-                title = {"touch": "By touch", "sight": "By laser", "match": "By laser + scan matching"}[method]
+                title = {"touch": "By touch", "sight": "By laser", "match": "By laser + careful matching",
+                         "loose": "By laser + eager matching"}[method]
                 panels.append((title, ball, targets))
     out = Path("outputs") / "scan_map.png"
     out.parent.mkdir(exist_ok=True)
