@@ -128,7 +128,7 @@ class Scanner:
         hits on the walls the map already has. If it's clearly better than no
         change, correct the position estimate and the scan with it."""
         o = self.ball.odometry
-        dx, dy, dturn = match_scan(self.ball.map, rays, (o.x, o.y))
+        dx, dy, dturn = match_scan(self.ball.map, rays, (o.x, o.y), **MATCH_SETTINGS[self.match])
         if dx == dy == dturn == 0:
             return rays
         self.corrections.append((dx, dy, dturn))
@@ -162,7 +162,15 @@ def wall_likeness(bump_map):
     return wall + 0.5 * one + 0.5 * two, int(wall.sum())
 
 
-def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=5, min_hits=25, min_walls=25):
+MATCH_SETTINGS = {  # True = the careful default
+    True: {},
+    "strict": {},
+    "loose": {"max_turn_deg": 8, "min_hits": 12, "min_gain": 0.2, "ambiguity": None},
+}
+
+
+def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=5, min_hits=25, min_walls=25,
+               min_gain=0.3, ambiguity=0.1):
     """Best (dx, dy, dturn) for a scan, or (0, 0, 0) when it isn't sure.
     Tries every turn from -5 to +5 degrees (1 degree steps; the motion
     sensor's heading is already good) and every shift up to 15 cm (2.5 cm
@@ -191,12 +199,12 @@ def match_scan(bump_map, rays, center, max_shift=0.15, max_turn_deg=5, min_hits=
                    & (np.abs(results[:, 2]) < 1e-9), 0][0]
     k = int(np.argmax(results[:, 0]))
     score, dx, dy, turn = results[k]
-    if score - base < 0.3 * len(hits):
+    if score - base < min_gain * len(hits):
         return 0.0, 0.0, 0.0
     # Ambiguous? Another candidate >7.5 cm or >2 degrees away scoring nearly as well.
     far = (np.hypot(results[:, 1] - dx, results[:, 2] - dy) > 0.075) | \
           (np.abs(results[:, 3] - turn) > np.radians(2.5))
-    if far.any() and results[far, 0].max() > score - 0.1 * (score - base):
+    if ambiguity is not None and far.any() and results[far, 0].max() > score - ambiguity * (score - base):
         return 0.0, 0.0, 0.0
     return float(dx), float(dy), float(turn)
 
@@ -222,7 +230,8 @@ def frontier(ball, here, min_gap=0.6):
 
 def explore_by_sight(ball, seconds, rng, match=True):
     """Scan, roll to the nearest edge of what it has seen (planning around the
-    walls it knows), scan again. Returns the number of bumps it felt."""
+    walls it knows), scan again. Returns the number of bumps it felt.
+    match: True / "strict" (careful scan matching), "loose", or False (none)."""
     scanner = Scanner(ball, rng, match=match)
     steps0 = round(seconds / 0.02)
     bumps = 0

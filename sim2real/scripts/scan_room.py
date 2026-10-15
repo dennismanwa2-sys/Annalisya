@@ -31,6 +31,7 @@ improvements apart. Compare methods over many rooms (--seeds 0 1 ... 19).
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -87,8 +88,9 @@ def run(method, seed, seconds, n_targets):
     if method == "touch":
         explore(ball, seconds, rng)
     else:
-        _, scanner = explore_by_sight(ball, seconds, rng, match=(method == "match"))
-        extra = f" (scans lined up: {len(scanner.corrections)})" if method == "match" else ""
+        mode = {"sight": False, "match": "strict", "loose": "loose"}[method]
+        _, scanner = explore_by_sight(ball, seconds, rng, match=mode)
+        extra = f" (scans lined up: {len(scanner.corrections)})" if mode else ""
     explore_bumps = ball.true_bumps
     drift = np.linalg.norm(ball.true_map_position() - [ball.odometry.x, ball.odometry.y])
     found, n = found_share(ball, visited[::10])
@@ -98,8 +100,11 @@ def run(method, seed, seconds, n_targets):
     reached, bumps, _ = errands(ball, targets, use_map=True)
     print(f"  {method:5}: position off by {drift:.2f} m, found {found:4.0%} of {n} edge points, map {accurate:4.0%} accurate "
           f"({len(errors)} wall squares), hit things {explore_bumps:3d} times exploring; "
-          f"errands: reached {reached}/{len(targets)}, hit things {bumps} times{extra}")
-    return ball, objects, targets
+          f"errands: reached {reached}/{len(targets)}, hit things {bumps} times{extra}", flush=True)
+    result = {"method": method, "seed": seed, "drift_m": float(drift), "found": found,
+              "accurate": accurate, "explore_bumps": int(explore_bumps), "reached": int(reached),
+              "targets": len(targets), "errand_bumps": int(bumps)}
+    return ball, objects, targets, result
 
 
 def draw(panels, out):
@@ -127,19 +132,42 @@ def draw(panels, out):
     fig.savefig(out, dpi=90)
 
 
+def summarize(path):
+    rows = [json.loads(line) for line in open(path)]
+    print(f"{'method':7} {'rooms':>5} {'drift m':>8} {'found':>6} {'accurate':>9} "
+          f"{'bumps exploring':>16} {'errands reached':>16} {'errand bumps':>13}")
+    for method in dict.fromkeys(r["method"] for r in rows):
+        r = [x for x in rows if x["method"] == method]
+        mean = lambda k: np.mean([x[k] for x in r])  # noqa: E731
+        sem = lambda k: np.std([x[k] for x in r]) / np.sqrt(len(r))  # noqa: E731
+        reached = sum(x["reached"] for x in r) / sum(x["targets"] for x in r)
+        print(f"{method:7} {len(r):5d} {mean('drift_m'):5.2f}+-{sem('drift_m'):.2f} {mean('found'):6.0%} "
+              f"{mean('accurate'):9.0%} {mean('explore_bumps'):11.1f}+-{sem('explore_bumps'):3.1f} "
+              f"{reached:16.0%} {mean('errand_bumps'):8.1f}+-{sem('errand_bumps'):3.1f}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--explore", type=float, default=180, help="seconds of exploring")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0])
     parser.add_argument("--targets", type=int, default=6)
-    parser.add_argument("--methods", nargs="+", default=["touch", "sight", "match"])
+    parser.add_argument("--methods", nargs="+", default=["touch", "sight", "match"],
+                        help="touch, sight (laser), match (laser + careful scan matching), loose")
+    parser.add_argument("--log", help="append each result as a JSON line to this file")
+    parser.add_argument("--summary", help="just print averages from a --log file")
     args = parser.parse_args()
+    if args.summary:
+        summarize(args.summary)
+        return
     torch.set_num_threads(2)
     panels = []
     for seed in args.seeds:
         print(f"Room seed {seed}, exploring {args.explore:.0f} s:")
         for method in args.methods:
-            ball, _, targets = run(method, seed, args.explore, args.targets)
+            ball, _, targets, result = run(method, seed, args.explore, args.targets)
+            if args.log:
+                with open(args.log, "a") as f:
+                    f.write(json.dumps(result) + "\n")
             if seed == args.seeds[0]:
                 title = {"touch": "By touch", "sight": "By laser", "match": "By laser + scan matching"}[method]
                 panels.append((title, ball, targets))
