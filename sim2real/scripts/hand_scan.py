@@ -4,6 +4,8 @@ and draw the room from the laser distances and headings.
     python -m scripts.hand_scan                          (laptop on BallRobot WiFi)
     python -m scripts.hand_scan --host 172.20.10.3       (laptop on your hotspot)
     python -m scripts.hand_scan --mode long --seconds 60
+    python -m scripts.hand_scan --offset 0.20   (laser 20 cm from the turning center,
+                                                 facing straight out, e.g. on a swivel chair)
 
 The Feather runs on battery (it starts its WiFi program by itself). Hold it
 level with the laser pointing out, stand in the middle of the room, and turn
@@ -24,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hardware"))
 from remote import PORT, unpack_scan  # noqa: E402  (hardware/remote.py)
 
 
-def draw(rows, out, mode, live=None):
+def draw(rows, out, mode, live=None, offset=0.0):
     import matplotlib.pyplot as plt
     if live is None:
         fig = plt.figure(figsize=(13, 6.5))
@@ -34,7 +36,9 @@ def draw(rows, out, mode, live=None):
         fig, polar, top = live
         polar.clear()
         top.clear()
-    hits = [(math.radians(h), d) for h, d in rows if d > 0]
+    # The laser sits `offset` m from the center it turns around, facing straight
+    # out: what it hit is offset + distance from the center.
+    hits = [(math.radians(h), d + offset) for h, d in rows if d > 0]
     misses = [math.radians(h) for h, d in rows if d <= 0]
     if hits:
         polar.scatter([a for a, _ in hits], [d for _, d in hits], s=6, c="k")
@@ -52,7 +56,7 @@ def draw(rows, out, mode, live=None):
     turned = 0.0
     for (h0, _), (h1, _) in zip(rows, rows[1:]):
         turned += (h1 - h0 + 180) % 360 - 180
-    top.set_title(f"Top-down map ({mode} mode): {len(rows)} readings, "
+    top.set_title(f"Top-down map ({mode} mode{f', offset {offset:.2f} m' if offset else ''}): {len(rows)} readings, "
                   f"turned {abs(turned):.0f} degrees")
     if live is None:
         fig.tight_layout()
@@ -69,6 +73,8 @@ def main():
                         help="normal: ~30 readings/s; long: ~5/s, more sensitive, reaches farther")
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--no-live", action="store_true", help="no live picture (just save at the end)")
+    parser.add_argument("--offset", type=float, default=0.0,
+                        help="m from the center it turns around to the laser (facing straight out)")
     args = parser.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -112,7 +118,7 @@ def main():
                 raise SystemExit("No readings from the Feather. Is the laptop on the same WiFi "
                                  "(BallRobot, or your hotspot with --host)? Is the Feather on battery?")
             if live and now - last_draw > 0.5 and rows:
-                draw(rows, None, args.mode, live)
+                draw(rows, None, args.mode, live, args.offset)
                 live[0].canvas.draw_idle()
                 plt.pause(0.01)
                 last_draw = now
@@ -130,7 +136,7 @@ def main():
         writer.writerow(["heading_deg", "distance_m"])
         writer.writerows(rows)
     out = folder / f"scan_{stamp}.png"
-    draw(rows, out, args.mode)
+    draw(rows, out, args.mode, offset=args.offset)
     hits = [d for _, d in rows if d > 0]
     print(f"{len(rows)} readings ({lost} lost on WiFi); {len(hits)} saw something, "
           f"farthest {max(hits) if hits else 0:.2f} m")
