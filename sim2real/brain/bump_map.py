@@ -1,5 +1,7 @@
-"""A map built by touch: every bump marks a wall, every place rolled through
-marks open floor. Then paths can be planned around the walls it found.
+"""A map built by touch (and sight): every bump marks a wall, every place
+rolled through marks open floor, and every laser reading marks the floor it
+looked across as open and the spot it hit as a wall. Then paths can be planned
+around the walls it found.
 
 The map is a grid of small squares in the ball's own frame: (0, 0) is where it
 started, facing +x (the same frame as brain/odometry.py).
@@ -19,6 +21,8 @@ class BumpMap:
         self.origin = self.n // 2  # the start is in the middle of the grid
         self.free_count = np.zeros((self.n, self.n), np.int32)
         self.wall_count = np.zeros((self.n, self.n), np.int32)
+        self.seen_free = np.zeros((self.n, self.n), np.int32)   # laser looked across
+        self.seen_hit = np.zeros((self.n, self.n), np.int32)    # laser hit something here
 
     def index(self, x, y):
         i = int(np.floor(x / self.cell)) + self.origin
@@ -34,12 +38,34 @@ class BumpMap:
     def bumped(self, x, y):
         self.wall_count[self.index(x, y)] += 1
 
+    def laser_ray(self, x, y, heading, distance, max_range):
+        """One laser reading from (x, y) looking along `heading`: the floor it
+        looked across is open; if it hit something before max_range, that
+        spot is a wall."""
+        hit = distance < max_range - 1e-6
+        reach = distance - (self.cell * 0.5 if hit else 0.0)
+        steps = max(int(reach / (self.cell * 0.5)), 1)
+        seen = set()
+        for k in range(steps):
+            d = reach * k / steps
+            cell = self.index(x + d * np.cos(heading), y + d * np.sin(heading))
+            if cell not in seen:
+                seen.add(cell)
+                self.seen_free[cell] += 1
+        if hit:
+            self.seen_hit[self.index(x + distance * np.cos(heading),
+                                     y + distance * np.sin(heading))] += 1
+
     def state(self):
         """UNKNOWN / FREE / WALL for every square. A square is a wall once it was
         bumped and not rolled through much more often than that."""
         state = np.full((self.n, self.n), UNKNOWN, np.int8)
-        state[self.free_count > 0] = FREE
+        state[(self.free_count > 0) | (self.seen_free >= 2)] = FREE
         state[(self.wall_count > 0) & (self.wall_count * 20 >= self.free_count)] = WALL
+        # Laser: hit at least twice, and hit more often than it was looked across
+        # (a few bad readings land anywhere; a real wall gets hit again and again)
+        state[(self.seen_hit >= 2) & (self.seen_hit * 2 >= self.seen_free)
+              & (self.free_count == 0)] = WALL
         return state
 
     def plan(self, start, goal, clearance_m=0.15):

@@ -1,0 +1,134 @@
+"""Mapping by sight vs. by touch, in the furnished test room.
+
+    python -m scripts.scan_room
+    python -m scripts.scan_room --explore 120 --seeds 0 1 2
+
+For each seed (same room, same start spot), explores for --explore seconds
+twice: Roomba-style by touch (scripts/map_room.py), and by laser scans (roll a
+small circle, go to the edge of what it has seen, scan again). Scores:
+  found     share of the real walls/furniture edges (within 1.5 m of where it
+            went) that ended up on the map, within 10 cm
+  accurate  share of map wall squares within 15 cm of something real
+  bumps     times it really hit something while exploring
+then runs the same errands with each map (reached targets, real bumps).
+Saves outputs/scan_map.png (both maps of the first seed side by side).
+"""
+
+import argparse
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+from brain.bump_map import FREE, WALL
+from scripts.map_room import errands, object_positions, pick_targets, wall_errors
+from tasks.laser_scan import explore_by_sight
+from tasks.mapping import Ball, explore
+from worlds.stages import FURNITURE, HALF
+
+
+def surfaces(step=0.05):
+    """Points along every real wall and furniture edge (world frame)."""
+    pts = []
+    for a in np.arange(-HALF, HALF, step):
+        pts += [(a, -HALF), (a, HALF), (-HALF, a), (HALF, a)]
+    for x, y, hx, hy in FURNITURE.values():
+        for a in np.arange(-hx, hx, step):
+            pts += [(x + a, y - hy), (x + a, y + hy)]
+        for a in np.arange(-hy, hy, step):
+            pts += [(x - hx, y + a), (x + hx, y + a)]
+    return np.array(pts)
+
+
+def found_share(ball, visited):
+    """Share of real surface points near where it went that are on the map."""
+    state = ball.map.state()
+    walls = np.array([ball.map.center(i, j) for i, j in zip(*np.nonzero(state == WALL))])
+    pts = np.array([ball.to_map(p) for p in surfaces()])
+    near = np.min(np.linalg.norm(pts[:, None] - np.array(visited)[None], axis=2), axis=1) < 1.5
+    pts = pts[near]
+    if len(walls) == 0 or len(pts) == 0:
+        return 0.0, len(pts)
+    d = np.min(np.linalg.norm(pts[:, None] - walls[None], axis=2), axis=1)
+    return float(np.mean(d < 0.10)), len(pts)
+
+
+def run(method, seed, seconds, n_targets):
+    rng = np.random.default_rng(seed)
+    ball = Ball(stage=2, seed=seed, furniture=True)
+    ball.start()
+    objects = object_positions(ball)
+    visited = []
+    step = ball.step
+
+    def tracking_step(target, mask):
+        hit = step(target, mask)
+        visited.append(ball.true_map_position().copy())
+        return hit
+    ball.step = tracking_step
+    extra = ""
+    if method == "touch":
+        explore(ball, seconds, rng)
+    else:
+        _, scanner = explore_by_sight(ball, seconds, rng)
+        extra = f" (laser readings used {scanner.used}, floor glimpses thrown away {scanner.floor_rejected})"
+    explore_bumps = ball.true_bumps
+    found, n = found_share(ball, visited[::10])
+    errors = wall_errors(ball, objects, True)
+    accurate = float(np.mean(errors < 0.15)) if len(errors) else 0.0
+    targets = [ball.to_map(p) for p in pick_targets(np.random.default_rng(100 + seed), objects, True, n_targets)]
+    reached, bumps, _ = errands(ball, targets, use_map=True)
+    print(f"  {method:5}: found {found:4.0%} of {n} edge points, map {accurate:4.0%} accurate "
+          f"({len(errors)} wall squares), hit things {explore_bumps:3d} times exploring; "
+          f"errands: reached {reached}/{len(targets)}, hit things {bumps} times{extra}")
+    return ball, objects, targets
+
+
+def draw(panels, out):
+    fig, axes = plt.subplots(1, 2, figsize=(15, 7.5))
+    for ax, (title, ball, targets) in zip(axes, panels):
+        state = ball.map.state()
+        n, cell = ball.map.n, ball.map.cell
+        extent = [(-ball.map.origin) * cell, (n - ball.map.origin) * cell] * 2
+        image = np.full(state.shape, 0.75)
+        image[state == FREE] = 1.0
+        image[state == WALL] = 0.0
+        ax.imshow(image.T, origin="lower", extent=extent, cmap="gray", vmin=0, vmax=1)
+        corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF), (-HALF, -HALF)]
+        ax.plot(*np.array([ball.to_map(c) for c in corners]).T, "-", color="tab:red", lw=1.2)
+        for x, y, hx, hy in FURNITURE.values():
+            box = [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy), (x - hx, y - hy)]
+            ax.plot(*np.array([ball.to_map(c) for c in box]).T, "-", color="tab:red", lw=1.2)
+        ax.plot(0, 0, "o", color="tab:green", ms=8)
+        lim = HALF * 1.6 + 0.3
+        ax.set_xlim(-lim, lim)
+        ax.set_ylim(-lim, lim)
+        ax.set_title(title)
+    fig.suptitle("black = wall on its map, white = open floor it knows, gray = unknown; red = the real room")
+    fig.tight_layout()
+    fig.savefig(out, dpi=90)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--explore", type=float, default=180, help="seconds of exploring")
+    parser.add_argument("--seeds", type=int, nargs="+", default=[0])
+    parser.add_argument("--targets", type=int, default=6)
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    panels = []
+    for seed in args.seeds:
+        print(f"Room seed {seed}, exploring {args.explore:.0f} s:")
+        for method in ("touch", "sight"):
+            ball, _, targets = run(method, seed, args.explore, args.targets)
+            if seed == args.seeds[0]:
+                panels.append((f"By {method}", ball, targets))
+    out = Path("outputs") / "scan_map.png"
+    out.parent.mkdir(exist_ok=True)
+    draw(panels, out)
+    print(f"Saved {out}")
+
+
+if __name__ == "__main__":
+    main()
