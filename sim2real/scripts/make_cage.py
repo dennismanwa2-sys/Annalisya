@@ -4,7 +4,8 @@ Run from the sim2real folder:
     python -m scripts.make_cage
     python -m scripts.make_cage --shell-d 181.5     # after measuring the ball
 
-Writes hardware/print/cage/: cage_half_a.stl, cage_half_b.stl (PETG), and
+Writes hardware/print/cage/: cage_half.stl (PETG, print it TWICE: the two
+halves are the same part, one turned around), and
 cage_pad.stl, cage_band.stl (TPU), cage_pin.stl (PETG), plus
 cage_parts.png. Coordinates as in make_frame.py: x forward, y along the axle
 (toward the door), z up, origin at the ball's center.
@@ -16,7 +17,7 @@ How it works:
     bands, one at each end of the axle (stretch over the T-posts, no tools).
     Those spots never touch the ground when driving straight. 4 small pins in
     the seam keep the halves lined up.
-  - 6 of the 12 pentagon windows (3 opposite pairs) hold TPU pads, pressed in
+  - 6 of the 12 pentagon windows (3 per half) hold TPU pads, pressed in
     from outside: an outer flange sits in a recess so the outside stays round,
     an inner lip catches. Each pad's flat underside presses lightly on the
     hamster ball: the 6 pads hold the ball in the middle of the cage (in every
@@ -31,7 +32,7 @@ climbs ~10 degree slopes and reaches 0.5 m/s in 0.27 s; caged (206 mm, +160 g)
 climbs ~6 degrees and needs 0.89 s. Fine on paths and pavement; long grass
 and hills will be hard.
 
-Print: halves in PETG, seam face down on the bed, organic (tree) supports for
+Print: cage_half twice in PETG, seam face down on the bed, organic (tree) supports for
 the top of the dome. Pads and bands in TPU (95A): 2 perimeters, 15%
 gyroid infill for squishy pads; 20-30 mm/s.
 """
@@ -91,13 +92,16 @@ def pattern():
 
 
 def padded(verts, pents):
-    """3 opposite pairs of pentagons get pads: the one facing +x, two of its
-    neighbors that aren't next to each other, and the three facing away."""
+    """6 pentagons get pads: the one facing +x, two of its neighbors that aren't
+    next to each other, and the same three on the other half."""
     c = [verts[r].mean(0) / np.linalg.norm(verts[r].mean(0)) for r in pents]
     first = int(np.argmax([v[0] for v in c]))
     ring = sorted((i for i in range(12) if 0.3 < c[i][0] < 0.6), key=lambda i: np.arctan2(c[i][2], c[i][1]))
     chosen = [first, ring[0], ring[2]]
-    chosen += [int(np.argmin([v @ c[i] for v in c])) for i in chosen]
+    # Half B's pads = half A's turned 180 degrees around the axle (y), so the two
+    # halves are the same part (the pattern has that symmetry).
+    turned = [np.array([-c[i][0], c[i][1], -c[i][2]]) for i in chosen]
+    chosen += [int(np.argmax([v @ t for v in c])) for t in turned]
     return chosen
 
 
@@ -164,8 +168,8 @@ def cage(verts, pents, hexes, marked=()):
     for a in np.radians([45, 135, 225, 315]):
         hole = along("x", 2 * PIN_DEPTH, PIN_HOLE).translate((0, r_pin * np.cos(a), r_pin * np.sin(a)))
         body = body - hole
-    for i in marked:   # a small dimple on two corners of each window that gets a pad
-        for k in (0, 2):
+    for i in marked:   # a small dimple on each corner of a window that gets a pad
+        for k in range(5):
             v = verts[pents[i][k]]
             body = body - Manifold.sphere(1.4, 24).translate(tuple(v * (CAGE_R + 0.6)))
     return body
@@ -246,11 +250,11 @@ def main():
     # Print orientation: seam face down, long (axle) direction along the bed's 250 mm side.
     a_flat = a.rotate((0, -90, 0)).rotate((0, 0, 90))
     b_flat = b.rotate((0, 90, 0)).rotate((0, 0, 90))
-    for name, m in [("cage_half_a", a_flat), ("cage_half_b", b_flat)]:
+    for name, m in [("cage_half", a_flat)]:
         s = size(m)
         assert s[0] <= 250 and s[1] <= 210 and s[2] <= 210, f"{name} too big for the bed: {s}"
         save_stl(m, OUT / f"{name}.stl")
-        print(f"  {name}: {s[0]:.0f} x {s[1]:.0f} x {s[2]:.0f} mm, ~{m.volume() / 1000 * PETG:.0f} g PETG")
+        print(f"  {name} (x2): {s[0]:.0f} x {s[1]:.0f} x {s[2]:.0f} mm, ~{m.volume() / 1000 * PETG:.0f} g PETG")
     save_stl(pad_flat, OUT / "cage_pad.stl")
     print(f"  cage_pad (x6): {size(pad_flat).round(0)} mm, ~{pad_flat.volume() / 1000 * TPU:.1f} g TPU solid")
     band_m = band()

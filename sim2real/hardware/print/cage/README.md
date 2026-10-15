@@ -22,8 +22,7 @@ assume 180 mm.
 
 | Part | Qty | Material | How |
 |---|---|---|---|
-| `cage_half_a.stl` | 1 | PETG | Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
-| `cage_half_b.stl` | 1 | PETG | Same as half A. |
+| `cage_half.stl` | **2** | PETG | The two halves are the same part: print this file twice (one per plate). Flat seam face down. **Organic supports, build plate only** (for the top of the dome). 4 perimeters (struts are 4 mm, so they come out solid). Long side along the bed's 250 mm direction. |
 | `cage_pad.stl` | 6 (+1 spare) | TPU 95A | Flat side down, no supports. **2 perimeters, 15% gyroid infill**, 3 top / 3 bottom layers, 20-30 mm/s. Less infill = squishier. |
 | `cage_band.stl` | 2 (+2 spare) | TPU 95A | Flat, 100% infill. |
 | `cage_pin.stl` | 4 | PETG | Standing up. |
@@ -34,16 +33,16 @@ overnight (Walter pauses when staff leave).
 
 ## 2. Put it together
 
-1. **Pins:** glue the 4 pins into the 4 small holes on half A's seam face (a dot
-   of superglue). They slide into half B's holes and line the halves up.
-2. **Pads:** find the pentagons with **two small dimples** on their corners (3 on
+1. **Pins:** glue the 4 pins into the 4 small holes on ONE half's seam face (a dot
+   of superglue). They slide into the other half's holes and line the halves up.
+2. **Pads:** find the pentagons with **a small dimple on every corner** (3 on
    each half). Push a pad into each one from the outside, flat side in. Squeeze
    the inner lip through the window until it pops in, so the flange sits in its
    recess and the outside is smooth.
-3. **Ball:** set the hamster ball into half A so its **axle ends (the door's center
+3. **Ball:** set the hamster ball into the half with the pins so its **axle ends (the door's center
    and the opposite hub) point at the two T-posts**. The seam must run through
    both axle ends; that keeps the posts off the ground when driving.
-4. **Close:** put half B on (pins into holes). Stretch a band over the two T-post
+4. **Close:** put the other half on (pins into holes; turn it until they line up). Stretch a band over the two T-post
    heads at each end.
 5. **Check:** shake it. The ball shouldn't rattle, and the pads should be lightly squished.
    - If it rattles: print the pads with more infill, or remeasure the ball.
