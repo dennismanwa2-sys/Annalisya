@@ -12,6 +12,15 @@ small circle, go to the edge of what it has seen, scan again). Scores:
   bumps     times it really hit something while exploring
 then runs the same errands with each map (reached targets, real bumps).
 Saves outputs/scan_map.png (both maps of the first seed side by side).
+
+First results (Oct 15, 120 s, rooms 0-2), touch -> sight:
+  found     3% / 6% / 3%  ->  18% / 19% / 22%   (laser finds 3-7x more)
+  accurate  42% / 79% / 50%  ->  55% / 56% / 72%
+  bumps exploring  23 / 21 / 21  ->  13 / 9 / 21
+  errands reached  4 / 5 / 3  ->  5 / 1 / 6 (of 6)
+Walls drawn from far away come out smeared/rotated when the heading estimate
+drifts, and in room 1 the map then blocked the errand paths. Next: align each
+new scan with the map (scan matching) to correct the drift.
 """
 
 import argparse
