@@ -15,7 +15,9 @@ Physics randomized every episode so it transfers to the real robot: foot
 friction, extra weight, servo strength / stiffness / speed, sensor noise.
 The world gets harder with difficulty: bumpy ground (up to 4 cm), slopes (up
 to 18 degrees, any direction) and shoves (up to 20 N for 0.1 s). Legs can bump
-into each other, like the real robot's.
+into each other, like the real robot's. Spider-life extras, likelier as it
+improves: rocks/steps to climb (up to 4 cm), soft sinking soil, being dropped
+(up to 20 cm, tilted up to 25 degrees) and 1-2 limp legs.
 """
 
 import math
@@ -144,9 +146,11 @@ class SpiderEnv:
             f'<geom name="floor" type="hfield" hfield="ground"')
         text = text.replace("<worldbody>", f'<asset><hfield name="ground" nrow="{HF_N}" ncol="{HF_N}" '
                             f'size="{HF_R} {HF_R} {HF_TOP} 0.05"/></asset>\n  <worldbody>', 1)
-        self.model = mujoco.MjModel.from_xml_string(text)
         self.height = self._make_ground()
+        text = text.replace('<body name="body"', self._rocks() + '\n    <body name="body"', 1)
+        self.model = mujoco.MjModel.from_xml_string(text)
         self.model.hfield_data[:] = (self.height / HF_TOP).ravel()
+        self._extras()
         # a slope = tilting gravity; up to 12 degrees, any direction
         tilt = math.radians(18) * self.difficulty * r.uniform(0, 1) if r.random() < 0.7 else 0.0
         ang = r.uniform(0, 2 * math.pi)
@@ -167,6 +171,43 @@ class SpiderEnv:
         self.floor = m.geom("floor").id
         self.body_id = m.body("body").id
         self.obs_noise = r.uniform(0.5, 1.5)
+        self.world_geoms = {g for g in range(m.ngeom) if m.geom_bodyid[g] == 0}
+
+    def _chance(self, key, p):
+        """Random spider-life extras get likelier with difficulty; test scenes ask for them explicitly."""
+        if self.scene is not None:
+            return bool(self.scene.get(key))
+        return self.rng.random() < p * self.difficulty
+
+    def _rocks(self):
+        """Rocks and steps to climb over: up to 4 cm tall, 8-30 cm wide."""
+        r = self.rng
+        if not self._chance("rocks", 0.6):
+            return ""
+        out = []
+        for k in range(10):
+            dist, ang = r.uniform(0.25, 1.6), r.uniform(0, 2 * math.pi)
+            x, y = dist * math.cos(ang), dist * math.sin(ang)
+            h = r.uniform(0.01, 0.04) * (max(self.difficulty, 0.5) if self.scene is None else 1.0)
+            sx, sy = r.uniform(0.04, 0.15), r.uniform(0.04, 0.15)
+            z = self.ground_at(x, y) + h / 2 - 0.01
+            out.append(f'<geom name="rock{k}" type="box" pos="{x:.3f} {y:.3f} {z:.3f}" size="{sx:.3f} {sy:.3f} {h / 2 + 0.01:.3f}" '
+                       f'euler="0 0 {r.uniform(0, 180):.0f}" contype="1" conaffinity="1" rgba=".55 .5 .45 1"/>')
+        return "".join(out)
+
+    def _extras(self):
+        """Soft sinking soil, and legs that have gone limp (spiders walk on with missing legs)."""
+        m, r = self.model, self.rng
+        floor = m.geom("floor").id
+        if self._chance("soft", 0.3):
+            m.geom_solref[floor] = [r.uniform(0.04, 0.065), 1.0]    # slower contact = feet sink in (up to ~5 mm)
+            m.geom_solmix[floor] = 10.0
+            m.geom_friction[floor, 0] = r.uniform(0.4, 0.8)
+        self.lame = []
+        if self._chance("lame", 0.2):
+            self.lame = list(r.choice(N_LEGS, size=int(r.integers(1, 3)), replace=False))
+            for i in self.lame:
+                m.actuator_forcerange[3 * i:3 * i + 3] *= 0.1
 
     def _make_ground(self):
         """Smooth random bumps (about 20 cm apart), taller as training goes on."""
@@ -220,9 +261,18 @@ class SpiderEnv:
         d.qpos[2] = HIP_HEIGHT + 0.004 + max(self.ground_at(dx, dy) for dx in (-0.15, 0, 0.15) for dy in (-0.15, 0, 0.15))
         d.qpos[self.jq] = self.base
         d.ctrl[:] = self.base
-        mujoco.mj_forward(self.model, d)
-        for _ in range(25):                       # settle onto the feet
-            mujoco.mj_step(self.model, d)
+        if self._chance("drop", 0.25):
+            # dropped from up to 20 cm, tilted up to 25 degrees: land on the feet
+            h = self.scene.get("drop", 0.15) if self.scene else self.rng.uniform(0.05, 0.20)
+            d.qpos[2] += h
+            roll, pitch = self.rng.uniform(-1, 1, 2) * math.radians(25)
+            cr, sr, cp, sp = math.cos(roll / 2), math.sin(roll / 2), math.cos(pitch / 2), math.sin(pitch / 2)
+            d.qpos[3:7] = [cr * cp, sr * cp, cr * sp, -sr * sp]
+            mujoco.mj_forward(self.model, d)
+        else:
+            mujoco.mj_forward(self.model, d)
+            for _ in range(25):                   # settle onto the feet
+                mujoco.mj_step(self.model, d)
         self.last_act = np.zeros((N_LEGS, 3))
         self.contacts = self._contacts()
         self.v_avg = np.zeros(3)      # body speed and turn rate, averaged over ~0.2 s
@@ -235,8 +285,8 @@ class SpiderEnv:
         self.body_hit = False
         for k in range(d.ncon):
             g1, g2 = d.contact[k].geom1, d.contact[k].geom2
-            other = g2 if g1 == self.floor else g1 if g2 == self.floor else -1
-            if other < 0:
+            other = g2 if g1 in self.world_geoms else g1 if g2 in self.world_geoms else -1
+            if other < 0 or other in self.world_geoms:
                 continue
             if other in self.leg_of_geom:
                 c[self.leg_of_geom[other]] = 1.0

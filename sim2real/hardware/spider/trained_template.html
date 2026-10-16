@@ -94,7 +94,7 @@ td.good { color: var(--ok); } td.warn { color: var(--bad); }
     <section class="box">
       <h2>This test, 10 s</h2>
       <div class="tablewrap"><table id="stats"></table></div>
-      <p class="note">Speed off = how far its speed was from the command (averaged over 0.2 s). Turn off = same for turning. Tilt = how much the body leaned.</p>
+      <p class="note">Speed off = how far its speed was from the command (averaged over 0.2 s). Turn off = same for turning. Tilt = how much the body leaned. In the limp-legs test, the limp legs have red servos.</p>
     </section>
     <section class="box">
       <h2>Brain so far</h2>
@@ -148,11 +148,12 @@ td.good { color: var(--ok); } td.warn { color: var(--bad); }
   const legs = DATA.scenes[0].brain.layout.map(([name, m, a]) => {
     const root = new THREE.Group(); root.position.set(m[0], 0, -m[1]); root.rotation.y = a; robot.add(root);
     const hip = new THREE.Group(); root.add(hip);
-    hip.add(box(14, 24, 22, servoMat)); hip.add(box(COXA, 8, 12, legMat, COXA / 2));
+    const sv = (m) => { m.userData.servo = true; return m; };
+    hip.add(sv(box(14, 24, 22, servoMat))); hip.add(box(COXA, 8, 12, legMat, COXA / 2));
     const fem = new THREE.Group(); fem.position.x = COXA; hip.add(fem);
-    fem.add(box(16, 22, 24, servoMat)); fem.add(box(FEMUR, 7, 10, legMat, FEMUR / 2));
+    fem.add(sv(box(16, 22, 24, servoMat))); fem.add(box(FEMUR, 7, 10, legMat, FEMUR / 2));
     const tib = new THREE.Group(); tib.position.x = FEMUR; fem.add(tib);
-    tib.add(box(16, 22, 24, servoMat)); tib.add(box(TIBIA - 8, 6, 8, legMat, (TIBIA - 8) / 2));
+    tib.add(sv(box(16, 22, 24, servoMat))); tib.add(box(TIBIA - 8, 6, 8, legMat, (TIBIA - 8) / 2));
     const foot = new THREE.Mesh(new THREE.SphereGeometry(6, 14, 10), footMat); foot.position.x = TIBIA; foot.castShadow = true; tib.add(foot);
     return { hip, fem, tib };
   });
@@ -174,10 +175,23 @@ td.good { color: var(--ok); } td.warn { color: var(--bad); }
     ground.position.set(g.x0 * 1000 + W / 2, 0, -(g.y0 * 1000 + W / 2));
     world.add(ground);
   }
+  let rocks = [];
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0x8b8173 });
+  function buildRocks(list) {
+    rocks.forEach((m) => { world.remove(m); m.geometry.dispose(); });
+    rocks = (list || []).map(([x, y, z, sx, sy, sz, yaw]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx * 2, sz * 2, sy * 2), rockMat);
+      m.position.set(x, z, -y); m.rotation.y = yaw * Math.PI / 180; m.castShadow = m.receiveShadow = true;
+      world.add(m); return m;
+    });
+  }
+  const limpMat = mat(0xb04a3a);
   function load() {
     const S = DATA.scenes[si];
     R = brainOn ? S.brain : S.rhythm;
     buildGround(R.ground);
+    buildRocks(R.rocks);
+    legs.forEach((leg, i) => leg.hip.traverse((o) => { if (o.isMesh && o.userData.servo) o.material = (R.lame || []).includes(i) ? limpMat : servoMat; }));
     const g = R.gravity, g3 = new THREE.Vector3(g[0], g[2], -g[1]).normalize();
     world.quaternion.setFromUnitVectors(g3, new THREE.Vector3(0, -1, 0));
     document.getElementById("sceneChip").textContent = S.title;

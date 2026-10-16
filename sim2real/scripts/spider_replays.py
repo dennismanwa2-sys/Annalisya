@@ -4,7 +4,8 @@
 
 Writes hardware/spider/spider_trained.html (from trained_template.html).
 Scenes: forward over 4 cm bumps, sideways, turning in place, walking up a 15
-degree slope, and getting shoved (15 N every 2 s). Design physics, fixed seeds.
+degree slope, getting shoved (15 N every 2 s), climbing over rocks, soft soil,
+being dropped from 15 cm, and walking with 1-2 limp legs. Design physics, fixed seeds.
 """
 
 import json
@@ -24,6 +25,10 @@ SCENES = [
     ("turn", "Turning in place", (0.0, 0.0, 0.6), {"bumps": 0.03, "slope": 0}),
     ("uphill", "Uphill, 15 degrees", (0.08, 0.0, 0.0), {"bumps": 0.01, "slope": 15, "slope_dir": math.pi}),
     ("shoved", "Getting shoved", (0.06, 0.0, 0.0), {"bumps": 0.0, "slope": 0, "push": 15.0}),
+    ("rocks", "Climbing over rocks", (0.10, 0.0, 0.0), {"bumps": 0.01, "slope": 0, "rocks": 1}),
+    ("soil", "Soft soil", (0.08, 0.0, 0.0), {"bumps": 0.02, "slope": 0, "soft": 1}),
+    ("drop", "Dropped from 15 cm", (0.06, 0.0, 0.0), {"bumps": 0.0, "slope": 0, "drop": 0.15}),
+    ("limp", "1-2 limp legs", (0.08, 0.0, 0.0), {"bumps": 0.01, "slope": 0, "lame": 1}),
 ]
 SECONDS = 10.0
 FPS = 30
@@ -69,12 +74,16 @@ def record(brain, cmd, scene, seed):
     cell = 2 * HF_R / (HF_N - 1)
     ground = {"x0": (r - half) * cell - HF_R, "y0": (c - half) * cell - HF_R, "cell": cell,
               "n": 2 * half + 1, "h": [round(float(v) * 1000, 1) for v in patch.ravel()]}
+    m = env.model
+    rocks = [[*(m.geom_pos[i] * 1000).round(1).tolist(), *(m.geom_size[i] * 1000).round(1).tolist(),
+              round(float(np.degrees(2 * math.atan2(m.geom_quat[i][3], m.geom_quat[i][0]))), 1)]
+             for i in range(m.ngeom) if (m.geom(i).name or "").startswith("rock")]
     g = env.model.opt.gravity
     moved = (np.array(frames["pos"][-1][:2]) - np.array(frames["pos"][0][:2])) / 1000
     stats = {"speed_err": round(float(np.mean(ev)) * 100, 1), "turn_err": round(float(np.mean(ew)), 2),
              "tilt": round(float(np.degrees(np.mean(tilt))), 1), "tilt_max": round(float(np.degrees(np.max(tilt))), 1),
              "fell": fell, "moved_m": [round(float(v), 2) for v in moved]}
-    return {**frames, "ground": ground, "gravity": [float(v) for v in g / np.linalg.norm(g)], "stats": stats,
+    return {**frames, "ground": ground, "rocks": rocks, "lame": [int(i) for i in env.lame], "gravity": [float(v) for v in g / np.linalg.norm(g)], "stats": stats,
             "layout": [[n, [m[0] * 1000, m[1] * 1000], a] for n, m, a in env.legs]}
 
 
