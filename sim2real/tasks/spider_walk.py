@@ -120,11 +120,15 @@ class SpiderEnv:
         self.rhythm = Rhythm(self.legs)
         self.difficulty = 0.0
         self.model = None
+        # Fixed test worlds (replays/evaluation): {"bumps": m, "slope": deg, "slope_dir": rad,
+        # "push": newtons (every 2 s, random direction), "nominal": True for design physics}
+        self.scene = None
 
     # ---------- episode setup ----------
     def _randomize(self):
         r = self.rng
-        p = SpiderParams(legs=N_LEGS,
+        sc = self.scene or {}
+        p = SpiderParams(legs=N_LEGS) if sc.get("nominal") else SpiderParams(legs=N_LEGS,
                          servo_torque=r.uniform(0.15, 0.22),
                          servo_speed=r.uniform(8.0, 12.0),
                          servo_kp=r.uniform(1.8, 2.8),
@@ -146,6 +150,8 @@ class SpiderEnv:
         # a slope = tilting gravity; up to 12 degrees, any direction
         tilt = math.radians(18) * self.difficulty * r.uniform(0, 1) if r.random() < 0.7 else 0.0
         ang = r.uniform(0, 2 * math.pi)
+        if "slope" in sc:
+            tilt, ang = math.radians(sc["slope"]), sc.get("slope_dir", 0.0)
         self.model.opt.gravity[:] = 9.81 * np.array([math.sin(tilt) * math.cos(ang), math.sin(tilt) * math.sin(ang), -math.cos(tilt)])
         self.data = mujoco.MjData(self.model)
         m = self.model
@@ -166,6 +172,8 @@ class SpiderEnv:
         """Smooth random bumps (about 20 cm apart), taller as training goes on."""
         r = self.rng
         amp = 0.04 * self.difficulty * r.uniform(0.3, 1.0) if r.random() < 0.8 else 0.0
+        if self.scene and "bumps" in self.scene:
+            amp = self.scene["bumps"]
         coarse = r.normal(0, 1, (31, 31))
         x = np.linspace(0, 30, HF_N)
         i0 = np.minimum(x.astype(int), 29)
@@ -239,7 +247,8 @@ class SpiderEnv:
     def _body_state(self):
         d = self.data
         q = d.qpos[3:7]
-        grav = quat_rotate_inv(q, np.array([0, 0, -1.0]))
+        g = self.model.opt.gravity
+        grav = quat_rotate_inv(q, g / np.linalg.norm(g))     # what the BNO085 feels (slopes included)
         angvel = d.qvel[3:6].copy()                        # body frame for a freejoint
         linvel = quat_rotate_inv(q, d.qvel[0:3])
         return grav, angvel, linvel
@@ -289,9 +298,11 @@ class SpiderEnv:
             fmax = 20.0 * self.difficulty
             ang = self.rng.uniform(0, 2 * math.pi)
             f = self.rng.uniform(0.3, 1.0) * fmax
+            if self.scene and "push" in self.scene:
+                f = self.scene["push"]
             self.push_force = np.array([f * math.cos(ang), f * math.sin(ang), self.rng.uniform(-0.3, 0.3) * f])
             self.push_left = 5
-            self.next_push = self.t + int(self.rng.uniform(75, 200))
+            self.next_push = self.t + (100 if self.scene and "push" in self.scene else int(self.rng.uniform(75, 200)))
         d.xfrc_applied[self.body_id, :3] = self.push_force if self.push_left > 0 else 0.0
         self.push_left -= 1
         for _ in range(SUBSTEPS):
