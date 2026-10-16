@@ -70,7 +70,7 @@ def worker(conn, seed, n_envs):
 
 class Vec:
     def __init__(self, n_workers, per_worker, seed):
-        ctx = mp.get_context("fork")
+        ctx = mp.get_context("spawn" if os.name == "nt" else "fork")   # Windows can't fork
         self.conns, self.procs = [], []
         for w in range(n_workers):
             a, b = ctx.Pipe()
@@ -154,16 +154,39 @@ def log_prob(actor, leg_obs, act):
 
 
 # ---------------- training ----------------
+def keep_awake():
+    """On Windows, ask the computer not to sleep while training runs (undone when it stops)."""
+    if os.name == "nt":
+        import ctypes
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
+
 def main():
+    global RUN
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hours", type=float, default=9.0)
-    ap.add_argument("--workers", type=int, default=3)
+    ap.add_argument("--hours", type=float, default=9.0, help="run this long (this run)")
+    ap.add_argument("--total-hours", type=float, default=None,
+                    help="stop when the brain has trained this long in all (counts earlier runs; for restart loops)")
+    ap.add_argument("--workers", type=int, default=3, help="simulator processes (0 = CPU cores - 1)")
+    ap.add_argument("--run", default=str(RUN), help="folder for brain.pt and log.txt")
+    ap.add_argument("--benchmark", type=float, default=0,
+                    help="just measure this computer's speed for this many seconds (nothing saved)")
     ap.add_argument("--envs", type=int, default=8, help="spiders per worker")
     ap.add_argument("--horizon", type=int, default=128)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
     torch.set_num_threads(1)
+    if args.benchmark:
+        import tempfile
+        RUN = Path(tempfile.mkdtemp())
+        args.hours, args.resume = args.benchmark / 3600, False
+    else:
+        RUN = Path(args.run)
+    if args.workers <= 0:
+        args.workers = max(1, (os.cpu_count() or 2) - 1)
+    keep_awake()
     RUN.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(args.seed)
 
@@ -193,7 +216,13 @@ def main():
                     "elapsed": elapsed0 + time.time() - start}, tmp)
         os.replace(tmp, ck)
 
-    while time.time() - start < args.hours * 3600:
+    def time_left():
+        if args.total_hours is not None and elapsed0 + time.time() - start >= args.total_hours * 3600:
+            return False
+        return time.time() - start < args.hours * 3600
+
+    print(f"Training with {args.workers} simulator processes x {args.envs} spiders", flush=True)
+    while time_left():
         B_leg = np.zeros((T, N, N_LEGS, OBS_LEG), np.float32)
         B_crit = np.zeros((T, N, OBS_CRITIC), np.float32)
         B_act = np.zeros((T, N, N_LEGS, 3), np.float32)
@@ -270,6 +299,12 @@ def main():
             hist = {"r": [], "ev": [], "ew": [], "tilt": [], "ends": 0, "falls": 0}
         if it % 50 == 0:
             save()
+    if args.benchmark:
+        rate = total_steps / (time.time() - start)
+        print(f"\nThis computer: {rate:.0f} steps/s with {args.workers} simulator processes "
+              f"(the cloud machine does ~1770/s). One 8-hour night = {rate * 8 * 3600 / 1e6:.0f} million steps "
+              f"= {rate * 8 * 3600 * 0.02 / 3600:.0f} hours of practice walking.", flush=True)
+        return
     save()
     print("done", flush=True)
 
