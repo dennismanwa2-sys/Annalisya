@@ -1,0 +1,491 @@
+<title>Spider Walker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: workbench — 3D stage on the left, a control strip with the gait timeline and live servo readout on the right; stacks on phones. */
+:root {
+  --bg: #f1f2ee;
+  --stage: #e6e8e1;
+  --panel: #fbfbf8;
+  --fg: #1d2220;
+  --muted: #5d6661;
+  --line: #d4d8cf;
+  --servo: #2a5bd7;          /* MG90S blue */
+  --servo-soft: #dfe7fb;
+  --swing: #d9822b;          /* the leg in the air */
+  --ok: #23885a;
+  --bad: #c43d3d;
+  --display: "Saira Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d;
+    --line: #2f3631; --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d;
+  --line: #2f3631; --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 30px; letter-spacing: .01em; margin: 0; text-wrap: balance; }
+header p { margin: 0; color: var(--muted); max-width: 70ch; }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; }
+@media (max-width: 860px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+.stage { position: relative; background: var(--stage); border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+  min-height: 420px; height: min(68vh, 640px); }
+@media (max-width: 860px) { .stage { height: 380px; min-height: 0; } }
+.stage canvas { display: block; width: 100%; height: 100%; }
+.hud { position: absolute; left: 12px; top: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
+.chip { font-family: var(--mono); font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--panel);
+  border: 1px solid var(--line); color: var(--fg); }
+.chip.ok { border-color: var(--ok); color: var(--ok); }
+.chip.bad { border-color: var(--bad); color: var(--bad); }
+.chip.swing { border-color: var(--swing); color: var(--swing); }
+.hint { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+.fallback { padding: 24px; color: var(--muted); }
+aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.box h2 { font-family: var(--display); font-weight: 500; font-size: 17px; letter-spacing: .04em; text-transform: uppercase;
+  margin: 0 0 8px; color: var(--muted); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: 500 14px var(--body); padding: 8px 6px; border: 0; background: transparent; color: var(--fg); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--servo); color: #fff; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.btn { font: 500 14px var(--body); padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--fg); cursor: pointer; }
+.btn.primary { background: var(--servo); border-color: var(--servo); color: #fff; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--servo); outline-offset: 2px; }
+label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.slider { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 10px; }
+.slider input { width: 100%; accent-color: var(--servo); }
+.note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.timeline { display: grid; gap: 5px; position: relative; }
+.tl-row { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: center; font-size: 12px; }
+.tl-track { position: relative; height: 16px; background: var(--servo-soft); border-radius: 4px; overflow: hidden; }
+.tl-swing { position: absolute; top: 0; bottom: 0; background: var(--swing); border-radius: 3px; opacity: .85; }
+.tl-cursor { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--fg); }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: right; padding: 3px 4px; font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); }
+td { font-family: var(--mono); }
+tr.up td { color: var(--swing); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+a { color: var(--servo); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+
+<header>
+  <h1>Spider Walker</h1>
+  <p>Four sprawled legs, one lifted at a time. Drag to turn the view, scroll or pinch to zoom. Switch between 2 and 3 joints per leg and watch the balance triangle.</p>
+</header>
+
+<div class="wrap">
+  <div class="stage" id="stage">
+    <div class="hud">
+      <span class="chip" id="phaseChip">Starting</span>
+      <span class="chip" id="balanceChip">Balance</span>
+      <span class="chip" id="slipChip" hidden>Foot slip</span>
+    </div>
+    <div class="hint">Drag: turn · Scroll / pinch: zoom</div>
+  </div>
+
+  <aside>
+    <section class="box">
+      <h2>Legs</h2>
+      <div class="seg" role="group" aria-label="Joints per leg">
+        <button id="dof2" aria-pressed="false">2 joints per leg</button>
+        <button id="dof3" aria-pressed="true">3 joints per leg</button>
+      </div>
+      <p class="note" id="dofNote"></p>
+      <div class="row">
+        <button class="btn primary" id="play">Pause</button>
+        <button class="btn" id="step">Next step</button>
+        <button class="btn" id="view">Reset view</button>
+      </div>
+      <div class="slider">
+        <span>Speed</span>
+        <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1" aria-label="Walking speed">
+        <span id="speedVal" class="chip">1×</span>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="sway" checked> Shift weight before each step</label>
+        <label><input type="checkbox" id="tri" checked> Show balance triangle</label>
+      </div>
+    </section>
+
+    <section class="box">
+      <h2>Step order</h2>
+      <div class="timeline" id="timeline"></div>
+      <div class="tl-legend">
+        <span><span class="sw" style="background:var(--swing)"></span>leg in the air</span>
+        <span><span class="sw" style="background:var(--servo-soft)"></span>foot on the ground</span>
+      </div>
+      <p class="note">One full cycle moves the body about 62 mm forward. At least three feet are always down.</p>
+    </section>
+
+    <section class="box">
+      <h2>Servo angles now</h2>
+      <div style="overflow-x:auto"><table id="angles"></table></div>
+      <p class="note">90° is a servo's center. These are the numbers a leg brain would send each 20 ms.</p>
+    </section>
+
+    <section class="box">
+      <h2>Build</h2>
+      <dl class="facts" id="facts"></dl>
+      <p class="note">This is a geometry animation: legs, feet and balance are to scale, but there is no physics yet (no slipping, no servo lag). That comes next, in MuJoCo.</p>
+    </section>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById("stage");
+  if (!window.THREE || !THREE.OrbitControls) {
+    stage.insertAdjacentHTML("beforeend", '<p class="fallback">The 3D view could not load (three.js was blocked). Reload the page to try again.</p>');
+    return;
+  }
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+  // ---- Sizes (mm). x forward, z to the left, y up. ----
+  const H = 60;                       // hip height above the floor
+  const BODY = { x: 110, z: 80, t: 22 };
+  const COXA = 28, L1 = 55, L2 = 75;  // hip bracket, upper leg, lower leg
+  const STRIDE = 50, LIFT = 30;
+  const SWING = 0.2, SHIFT = 0.05;    // fractions of a cycle
+  const CYCLE = 4.0;                  // seconds per cycle at 1x
+  const KFIX = -1.29;                 // 2-joint legs: fixed knee bend (rad)
+  const LEGS = [
+    { key: "FL", name: "Front left",  mount: [ 45,  32], base: Math.PI / 4,      offset: 0.75 },
+    { key: "FR", name: "Front right", mount: [ 45, -32], base: -Math.PI / 4,     offset: 0.25 },
+    { key: "BL", name: "Back left",   mount: [-45,  32], base: 3 * Math.PI / 4,  offset: 0.50 },
+    { key: "BR", name: "Back right",  mount: [-45, -32], base: -3 * Math.PI / 4, offset: 0.00 },
+  ];
+  // Natural foot reach from the hip, horizontally: 3 joints can choose it; 2 joints
+  // get whatever the fixed knee gives at floor height.
+  const REACH3 = 90;
+  const REACH2 = COXA + L1 * Math.cos(0.15) + L2 * Math.cos(0.15 + KFIX);
+
+  let dof = 3, speed = 1, playing = true, useSway = true, showTri = true;
+  let phase = 0.06, travel = 0;      // cycle phase 0..1, total cycles walked
+
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) playing = false;
+
+  // ---- Gait (body frame, no weight shift) ----
+  const reach = () => (dof === 3 ? REACH3 : REACH2);
+  function neutral(leg) {
+    const r = reach();
+    return [leg.mount[0] + Math.cos(leg.base) * r, leg.mount[1] + Math.sin(leg.base) * r];
+  }
+  const smooth = (u) => u * u * (3 - 2 * u);
+  function ideal(leg, p) {            // foot target in body frame: [x, y, z], swinging?
+    const n = neutral(leg);
+    const s = ((p - leg.offset) % 1 + 1) % 1;
+    if (s < SWING) {
+      const u = s / SWING;
+      return { pos: [n[0] - STRIDE / 2 + STRIDE * smooth(u), LIFT * Math.sin(Math.PI * u), n[1]], up: true, u };
+    }
+    const e = (s - SWING) / (1 - SWING);
+    return { pos: [n[0] + STRIDE / 2 - STRIDE * e, 0, n[1]], up: false };
+  }
+  // Weight shift: before a leg lifts, move the body toward the middle of the other three feet.
+  function swayTarget(k) {
+    const pm = LEGS[k].offset + SWING / 2;
+    let cx = 0, cz = 0;
+    LEGS.forEach((leg, j) => { if (j !== k) { const f = ideal(leg, pm).pos; cx += f[0]; cz += f[2]; } });
+    return [0.5 * cx / 3, 0.5 * cz / 3];
+  }
+  function sway(p) {
+    if (!useSway) return [0, 0];
+    const order = LEGS.map((l, i) => i).sort((a, b) => LEGS[a].offset - LEGS[b].offset);
+    for (let n = 0; n < 4; n++) {
+      const k = order[n], prev = order[(n + 3) % 4], o = LEGS[k].offset;
+      const s = ((p - (o - SHIFT)) % 1 + 1) % 1;
+      if (s < SHIFT) {
+        const a = swayTarget(prev), b = swayTarget(k), u = smooth(s / SHIFT);
+        return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
+      }
+      if (s < SHIFT + SWING) return swayTarget(k);
+    }
+    return [0, 0];
+  }
+
+  // ---- Leg math ----
+  function ik3(dx, dy, dz) {
+    const th = Math.atan2(dz, dx);
+    const r = Math.hypot(dx, dz) - COXA;
+    let D = Math.hypot(r, dy);
+    D = Math.min(D, L1 + L2 - 0.5);
+    const a1 = Math.atan2(dy, r) + Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D))));
+    const kx = L1 * Math.cos(a1), ky = L1 * Math.sin(a1);
+    const a2 = Math.atan2(dy - ky, r - kx) - a1;
+    return { th, a1, a2 };
+  }
+  function ik2(dx, dy, dz) {
+    const th = Math.atan2(dz, dx);
+    let lo = -0.5, hi = 1.2;
+    const h = (a) => L1 * Math.sin(a) + L2 * Math.sin(a + KFIX);
+    for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (h(m) < dy) lo = m; else hi = m; }
+    return { th, a1: (lo + hi) / 2, a2: KFIX };
+  }
+  function footFK(leg, th, a1, a2) {   // body-frame foot from joint angles
+    const r = COXA + L1 * Math.cos(a1) + L2 * Math.cos(a1 + a2);
+    const y = H + L1 * Math.sin(a1) + L2 * Math.sin(a1 + a2);
+    return [leg.mount[0] + Math.cos(th) * r, y, leg.mount[1] + Math.sin(th) * r];
+  }
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+  // ---- Scene ----
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true;
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 5, 5000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.49;
+  controls.minDistance = 180; controls.maxDistance = 1400;
+  function resetView() { camera.position.set(travelX() - 260, 230, 330); controls.target.set(travelX(), 40, 0); }
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+  sun.position.set(150, 400, 200); sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
+  scene.add(sun); scene.add(sun.target);
+
+  const floorMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), floorMat);
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const grid = new THREE.GridHelper(1600, 32, 0x000000, 0x000000);
+  grid.material.transparent = true; grid.material.opacity = 0.12; grid.position.y = 0.3; scene.add(grid);
+
+  const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const servoMat = mat(0x2a5bd7), frameMat = mat(0xe9e6df), legMat = mat(0x3b4240), footMat = mat(0x1d2220);
+  const fixedMat = mat(0x9aa19c);
+
+  const body = new THREE.Group(); scene.add(body);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(BODY.x, BODY.t, BODY.z), frameMat);
+  plate.position.y = H; plate.castShadow = true; body.add(plate);
+  const feather = new THREE.Mesh(new THREE.BoxGeometry(51, 6, 23), mat(0x2d2d2d)); feather.position.set(10, H + BODY.t / 2 + 3, 0); body.add(feather);
+  const imu = new THREE.Mesh(new THREE.BoxGeometry(25, 4, 18), mat(0x3a6fd0)); imu.position.set(-35, H + BODY.t / 2 + 2, 0); body.add(imu);
+  const eye = new THREE.Mesh(new THREE.BoxGeometry(6, 14, 22), mat(0x222222)); eye.position.set(BODY.x / 2 + 3, H, 0); body.add(eye);
+
+  function box(w, h, d, m, x = 0) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.x = x; b.castShadow = true; return b; }
+  const legParts = LEGS.map((leg) => {
+    const root = new THREE.Group(); root.position.set(leg.mount[0], H, leg.mount[1]); body.add(root);
+    const yaw = new THREE.Group(); root.add(yaw);
+    yaw.add(box(14, 26, 24, servoMat));                       // hip servo (swings the leg)
+    yaw.add(box(COXA, 8, 12, legMat, COXA / 2));
+    const fem = new THREE.Group(); fem.position.x = COXA; yaw.add(fem);
+    fem.add(box(16, 24, 26, servoMat));                       // lift servo
+    fem.add(box(L1, 7, 10, legMat, L1 / 2));
+    const tib = new THREE.Group(); tib.position.x = L1; fem.add(tib);
+    const knee = box(16, 24, 26, servoMat); tib.add(knee);    // knee servo (3 joints only)
+    const bracket = box(12, 12, 14, fixedMat); tib.add(bracket);
+    const shin = box(L2, 6, 8, legMat, L2 / 2); tib.add(shin);
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 12), footMat); foot.position.x = L2; foot.castShadow = true; tib.add(foot);
+    return { yaw, fem, tib, knee, bracket, shin };
+  });
+
+  // Balance triangle, center-of-weight dot, footprints.
+  const triGeo = new THREE.BufferGeometry(); triGeo.setAttribute("position", new THREE.Float32BufferAttribute(new Array(15).fill(0), 3));
+  const triLine = new THREE.Line(triGeo, new THREE.LineBasicMaterial({ color: 0x23885a }));
+  scene.add(triLine);
+  const triFillGeo = new THREE.BufferGeometry(); triFillGeo.setAttribute("position", new THREE.Float32BufferAttribute(new Array(18).fill(0), 3));
+  const triFill = new THREE.Mesh(triFillGeo, new THREE.MeshBasicMaterial({ color: 0x23885a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+  scene.add(triFill);
+  const com = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 1.2, 24), new THREE.MeshBasicMaterial({ color: 0x23885a }));
+  scene.add(com);
+  const plumb = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+    new THREE.LineDashedMaterial({ color: 0x23885a, dashSize: 4, gapSize: 3 }));
+  scene.add(plumb);
+  const prints = [];
+  const printGeo = new THREE.CircleGeometry(6, 18);
+  function addPrint(x, z) {
+    const m = new THREE.Mesh(printGeo, new THREE.MeshBasicMaterial({ color: 0x1d2220, transparent: true, opacity: 0.35, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.6, z); scene.add(m); prints.push(m);
+    if (prints.length > 28) { const old = prints.shift(); scene.remove(old); old.material.dispose(); }
+  }
+
+  // ---- Panel ----
+  const tl = document.getElementById("timeline");
+  const order = LEGS.map((l, i) => i).sort((a, b) => LEGS[a].offset - LEGS[b].offset);
+  const cursors = [];
+  ["FL", "FR", "BL", "BR"].forEach((key) => {
+    const leg = LEGS.find((l) => l.key === key), n = order.indexOf(LEGS.indexOf(leg)) + 1;
+    const row = document.createElement("div"); row.className = "tl-row";
+    row.innerHTML = `<span>${n}. ${leg.name}</span><div class="tl-track"><div class="tl-swing" style="left:${leg.offset * 100}%;width:${SWING * 100}%"></div><div class="tl-cursor"></div></div>`;
+    tl.appendChild(row); cursors.push(row.querySelector(".tl-cursor"));
+  });
+  const anglesTable = document.getElementById("angles");
+  const facts = document.getElementById("facts");
+  const dofNote = document.getElementById("dofNote");
+  function renderPanel() {
+    const n = dof * 4;
+    anglesTable.innerHTML = `<thead><tr><th>Leg</th><th>Hip swing</th><th>Lift</th>${dof === 3 ? "<th>Knee</th>" : ""}</tr></thead><tbody>` +
+      LEGS.map((l) => `<tr id="ang-${l.key}"><td>${l.name}</td><td>–</td><td>–</td>${dof === 3 ? "<td>–</td>" : ""}</tr>`).join("") + "</tbody>";
+    facts.innerHTML = `
+      <dt>Servos</dt><dd>${n} × MG90S (~${(n * 13.4).toFixed(0)} g)</dd>
+      <dt>Joints / leg</dt><dd>${dof === 3 ? "hip swing, lift, knee" : "hip swing, lift (knee fixed)"}</dd>
+      <dt>Servo board</dt><dd>16-channel PCA9685 (Qwiic)</dd>
+      <dt>Power</dt><dd>5–6 V, 3–5 A for the servos</dd>
+      <dt>Brain</dt><dd>Feather ESP32-S3 + BNO085 (tilt)</dd>
+      <dt>Leg length</dt><dd>${COXA} + ${L1} + ${L2} mm, hips ${H} mm up</dd>`;
+    dofNote.textContent = dof === 3
+      ? "Each foot can go anywhere in reach: it plants and stays put while the body moves over it."
+      : "Cheaper and lighter, but the foot can't choose its distance from the body, so it slides sideways a little each step (watch the slip chip).";
+    document.getElementById("slipChip").hidden = dof === 3;
+  }
+
+  // ---- Controls ----
+  const btn2 = document.getElementById("dof2"), btn3 = document.getElementById("dof3");
+  function setDof(d) { dof = d; btn2.setAttribute("aria-pressed", d === 2); btn3.setAttribute("aria-pressed", d === 3);
+    legParts.forEach((p) => { p.knee.visible = d === 3; p.bracket.visible = d === 2; }); renderPanel(); lastDown = null; }
+  btn2.onclick = () => setDof(2); btn3.onclick = () => setDof(3);
+  const playBtn = document.getElementById("play");
+  function setPlaying(v) { playing = v; playBtn.textContent = v ? "Pause" : "Play"; }
+  playBtn.onclick = () => setPlaying(!playing);
+  let stepTo = null;
+  document.getElementById("step").onclick = () => {
+    setPlaying(false);
+    const next = (Math.floor((phase + SHIFT) * 4 + 1e-6) + 1) / 4 - SHIFT;   // just before the next leg lifts
+    stepTo = { from: phase, to: next <= phase ? next + 1 : next, t: 0 };
+  };
+  document.getElementById("view").onclick = resetView;
+  const speedIn = document.getElementById("speed"), speedVal = document.getElementById("speedVal");
+  speedIn.oninput = () => { speed = +speedIn.value; speedVal.textContent = speed + "×"; };
+  document.getElementById("sway").onchange = (e) => { useSway = e.target.checked; };
+  document.getElementById("tri").onchange = (e) => { showTri = e.target.checked; };
+  setPlaying(playing);
+
+  // ---- Update ----
+  // Planted feet move back STRIDE in (1 - SWING) of a cycle, so the body covers STRIDE / (1 - SWING) per cycle.
+  const travelX = () => travel * STRIDE / (1 - SWING);
+  let lastDown = null;
+  const phaseChip = document.getElementById("phaseChip"), balChip = document.getElementById("balanceChip"), slipChip = document.getElementById("slipChip");
+  let slipMax = 0, slipPhaseStart = 0;
+
+  function update() {
+    const p = ((phase % 1) + 1) % 1;
+    const sw = sway(p);
+    const bx = travelX() + sw[0], bz = sw[1];
+    body.position.set(bx, 0, bz);
+
+    const feetWorld = [], down = [];
+    let swingLeg = null, slip = 0;
+    LEGS.forEach((leg, i) => {
+      const t = ideal(leg, p);
+      // target relative to this hip (body frame minus weight shift)
+      const tx = t.pos[0] - sw[0], tz = t.pos[2] - sw[1];
+      const dx = tx - leg.mount[0], dz = tz - leg.mount[1], dy = t.pos[1] - H;
+      const j = dof === 3 ? ik3(dx, dy, dz) : ik2(dx, dy, dz);
+      const P = legParts[i];
+      P.yaw.rotation.y = -j.th; P.fem.rotation.z = j.a1; P.tib.rotation.z = j.a2;
+      const f = footFK(leg, j.th, j.a1, j.a2);
+      feetWorld.push([f[0] + bx, f[2] + bz]);
+      down.push(!t.up);
+      if (t.up) swingLeg = leg;
+      if (!t.up) slip = Math.max(slip, Math.hypot(f[0] - tx, f[2] - tz));
+      const row = document.getElementById("ang-" + leg.key);
+      if (row) {
+        const c = row.children;
+        c[1].textContent = (90 + wrap(j.th - leg.base) * 180 / Math.PI).toFixed(0) + "°";
+        c[2].textContent = (90 + j.a1 * 180 / Math.PI).toFixed(0) + "°";
+        if (dof === 3) c[3].textContent = (90 + (j.a2 + Math.PI / 2) * 180 / Math.PI).toFixed(0) + "°";
+        row.className = t.up ? "up" : "";
+      }
+    });
+    // footprints on touch-down
+    if (lastDown) down.forEach((d, i) => { if (d && !lastDown[i]) addPrint(feetWorld[i][0], feetWorld[i][1]); });
+    lastDown = down;
+
+    // balance: weight (body center) inside the feet on the ground?
+    const pts = feetWorld.filter((_, i) => down[i]);
+    const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length, cz = pts.reduce((s, q) => s + q[1], 0) / pts.length;
+    pts.sort((a, b) => Math.atan2(a[1] - cz, a[0] - cx) - Math.atan2(b[1] - cz, b[0] - cx));
+    let margin = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const ex = b[0] - a[0], ez = b[1] - a[1], len = Math.hypot(ex, ez);
+      margin = Math.min(margin, ((bx - a[0]) * ez - (bz - a[1]) * ex) / len * -1);
+    }
+    const ok = margin > 3;
+    const col = new THREE.Color(ok ? css("--ok") || "#23885a" : css("--bad") || "#c43d3d");
+    const tp = triGeo.attributes.position.array, fp = triFillGeo.attributes.position.array;
+    for (let i = 0; i < 5; i++) { const q = pts[i % pts.length]; tp.set([q[0], 0.9, q[1]], i * 3); }
+    triGeo.attributes.position.needsUpdate = true;
+    for (let i = 0; i < 6; i++) { const q = pts[[0, 1, 2, 0, 2, 3][i] % pts.length]; fp.set([q[0], 0.7, q[1]], i * 3); }
+    triFillGeo.attributes.position.needsUpdate = true;
+    triLine.material.color = col; triFill.material.color = col; com.material.color = col; plumb.material.color = col;
+    triLine.visible = triFill.visible = com.visible = plumb.visible = showTri;
+    com.position.set(bx, 1, bz);
+    plumb.geometry.setFromPoints([new THREE.Vector3(bx, 1, bz), new THREE.Vector3(bx, H, bz)]); plumb.computeLineDistances();
+
+    balChip.textContent = ok ? `Stable: weight ${margin.toFixed(0)} mm inside the feet` : `Would tip: weight ${Math.max(0, -margin).toFixed(0)} mm outside`;
+    balChip.className = "chip " + (ok ? "ok" : "bad");
+    phaseChip.textContent = swingLeg ? `Lifting ${swingLeg.name.toLowerCase()} leg` : "All 4 feet down: shifting weight";
+    phaseChip.className = "chip " + (swingLeg ? "swing" : "");
+    if (dof === 2) { slipChip.textContent = `Planted foot slides ${slip.toFixed(0)} mm`; }
+    cursors.forEach((c) => (c.style.left = `calc(${(p * 100).toFixed(2)}% - 1px)`));
+
+    // keep the camera following the walk
+    const dxCam = bx - controls.target.x;
+    controls.target.x += dxCam; camera.position.x += dxCam;
+    grid.position.x = Math.round(bx / 50) * 50;
+    sun.position.set(bx + 150, 400, 200); sun.target.position.set(bx, 0, 0);
+  }
+
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(stage);
+
+  function paintTheme() {
+    const isDark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light"
+      || document.documentElement.dataset.theme === "dark";
+    floorMat.color.set(isDark ? 0x2a302c : 0xf7f7f3);
+    grid.material.color.set(isDark ? 0xffffff : 0x000000);
+    frameMat.color.set(isDark ? 0xcfcac0 : 0xe9e6df);
+  }
+  paintTheme();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+  new MutationObserver(paintTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  setDof(3); resize(); update(); resetView();
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (playing) { const d = dt * speed / CYCLE; phase += d; travel += d; }
+    else if (stepTo) {
+      stepTo.t = Math.min(1, stepTo.t + dt * 1.6);
+      const target = stepTo.from + (stepTo.to - stepTo.from) * stepTo.t;
+      travel += target - phase; phase = target;
+      if (stepTo.t >= 1) stepTo = null;
+    }
+    update(); controls.update(); renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
