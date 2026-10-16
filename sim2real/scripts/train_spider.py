@@ -6,7 +6,7 @@
 Runs 3 worker processes with 8 simulated spiders each. The world gets harder on
 its own (tasks/spider_walk.py): when the brain follows its commands well, bumps,
 slopes, shoves and speeds grow; if it starts falling, they shrink again. The
-"difficulty" number in the log (0..1) is how far it has got.
+"difficulty" number in the log (0..1.5) is how far it has got.
 
 Saves runs/spider8/brain.pt (every 50 iterations) and appends to
 runs/spider8/log.txt.
@@ -256,7 +256,7 @@ def main():
             ev = float(np.mean(hist["ev"][-T * N * 5:]))
             fall_rate = hist["falls"] / max(1, hist["ends"])
             if hist["ends"] == 0 or (fall_rate < 0.05 and ev < 0.035):
-                difficulty = min(1.0, difficulty + 0.01)
+                difficulty = min(1.5, difficulty + 0.01)   # past 1.0: extra-hard worlds
             elif fall_rate > 0.2 or ev > 0.05:
                 difficulty = max(0.0, difficulty - 0.01)
             vec.set_difficulty(difficulty)

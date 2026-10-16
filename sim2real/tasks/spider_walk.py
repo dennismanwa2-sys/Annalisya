@@ -13,8 +13,8 @@ How the brain is built (the user's idea: one brain per leg, all the same):
 
 Physics randomized every episode so it transfers to the real robot: foot
 friction, extra weight, servo strength / stiffness / speed, sensor noise.
-The world gets harder with difficulty: bumpy ground (up to 4 cm), slopes (up
-to 18 degrees, any direction) and shoves (up to 20 N for 0.1 s). Legs can bump
+The world gets harder with difficulty (0..1.5): bumpy ground (4 cm at 1, 6 cm
+at 1.5), slopes (18 / 27 degrees, any direction) and shoves (20 / 30 N for 0.1 s). Legs can bump
 into each other, like the real robot's. Spider-life extras, likelier as it
 improves: rocks/steps to climb (up to 4 cm), soft sinking soil, being dropped
 (up to 20 cm, tilted up to 25 degrees) and 1-2 limp legs.
@@ -34,7 +34,7 @@ RING = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]     # around the body
 ACT_SCALE = 0.3            # brain corrections up to +-0.3 rad (~17 deg)
 CMD_MAX = np.array([0.15, 0.10, 0.8])   # vx, vy (m/s), turn (rad/s)
 STAND_HEIGHT = 0.062
-HF_N, HF_R, HF_TOP = 241, 3.0, 0.04        # height map: 241 x 241 points over 6 x 6 m, up to 4 cm
+HF_N, HF_R, HF_TOP = 241, 3.0, 0.07        # height map: 241 x 241 points over 6 x 6 m, up to 7 cm
 OBS_LEG = 35
 OBS_CRITIC = 95
 
@@ -237,7 +237,7 @@ class SpiderEnv:
         r, d = self.rng, self.difficulty
         if r.random() < 0.15:
             return np.zeros(3)
-        scale = 0.25 + 0.75 * d
+        scale = min(1.0, 0.25 + 0.75 * d)    # speeds stay within what the legs can do
         cmd = r.uniform(-1, 1, 3) * CMD_MAX * scale
         # early on mostly forward; later everything
         if r.random() > d:
