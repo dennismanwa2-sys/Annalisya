@@ -74,7 +74,7 @@ def xml(p: SpiderParams) -> str:
           <geom type="capsule" fromto="0 0 0 {FEMUR} 0 0" size="0.005" mass="{SERVO_MASS + 0.006}" rgba=".24 .26 .25 1"/>
           <body name="tibia_{name}" pos="{FEMUR} 0 0">
             <joint name="{name}_knee" axis="0 -1 0" range="-150 20"/>
-            <geom type="capsule" fromto="0 0 0 {TIBIA} 0 0" size="0.004" mass="0.006" rgba=".24 .26 .25 1"/>
+            <geom type="capsule" fromto="0 0 0 {TIBIA - 0.008} 0 0" size="0.004" mass="0.006" rgba=".24 .26 .25 1"/>
             <geom name="foot_{name}" type="sphere" pos="{TIBIA} 0 0" size="0.006" mass="0.002"
                   friction="{p.foot_friction} 0.01 0.001" rgba=".1 .1 .1 1"/>
           </body>
