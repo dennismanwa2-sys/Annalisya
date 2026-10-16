@@ -1,0 +1,10 @@
+# Copy this to the CIRCUITPY drive as settings.toml (or add these lines to the
+# settings.toml already there), then fill in your own values. Don't commit
+# your real passwords to git.
+#
+# The Feather joins this WiFi network (your phone's hotspot; 2.4 GHz: on an
+# iPhone turn on "Maximize Compatibility"). School WiFi with a login won't work.
+CIRCUITPY_WIFI_SSID = "your hotspot name"
+CIRCUITPY_WIFI_PASSWORD = "your hotspot password"
+# Any password you make up: it protects the Feather's files over WiFi.
+CIRCUITPY_WEB_API_PASSWORD = "make one up"

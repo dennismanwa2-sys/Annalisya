@@ -1,0 +1,278 @@
+<title>Trained Spider</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: same workbench — replay stage left, scene picker + brain on/off + results right; stacks on phones. */
+:root {
+  --bg: #f1f2ee; --stage: #e6e8e1; --panel: #fbfbf8; --fg: #1d2220; --muted: #5d6661; --line: #d4d8cf;
+  --servo: #2a5bd7; --servo-soft: #dfe7fb; --swing: #d9822b; --ok: #23885a; --bad: #c43d3d;
+  --display: "Saira Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d; --line: #2f3631;
+    --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d; --line: #2f3631;
+  --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 30px; margin: 0; }
+header p { margin: 0; color: var(--muted); max-width: 72ch; }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; }
+@media (max-width: 880px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+.stage { position: relative; background: var(--stage); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; height: min(66vh, 620px); min-height: 380px; }
+@media (max-width: 880px) { .stage { height: 380px; min-height: 0; } }
+.stage canvas { display: block; width: 100%; height: 100%; }
+.hud { position: absolute; left: 12px; top: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
+.chip { font-family: var(--mono); font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+.hint { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.box h2 { font-family: var(--display); font-weight: 500; font-size: 17px; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 8px; color: var(--muted); }
+.seg { display: grid; grid-template-columns: repeat(2, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: 500 14px var(--body); padding: 8px 6px; border: 0; background: transparent; color: var(--fg); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--servo); color: #fff; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.btn { font: 500 14px var(--body); padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.btn.primary { background: var(--servo); border-color: var(--servo); color: #fff; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--servo); outline-offset: 2px; }
+.slider { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 10px; }
+.slider input { width: 100%; accent-color: var(--servo); }
+.note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: right; padding: 4px 5px; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+td { font-family: var(--mono); }
+th.cur, td.cur { background: var(--servo-soft); }
+td.good { color: var(--ok); } td.warn { color: var(--bad); }
+.scenes { display: flex; flex-wrap: wrap; gap: 6px; }
+.scenes button { font: 500 13px var(--body); padding: 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.scenes button[aria-pressed="true"] { background: var(--servo); border-color: var(--servo); color: #fff; }
+.chip.brain { border-color: var(--servo); color: var(--servo); }
+.chip.shove { border-color: var(--bad); color: var(--bad); }
+</style>
+
+<header>
+  <h1>Trained Spider</h1>
+  <p>The 8-legged spider in the MuJoCo simulator, using the leg brain trained so far. Switch the brain off to see the built-in stepping rhythm alone in the exact same world.</p>
+</header>
+
+<div class="wrap">
+  <div class="stage" id="stage">
+    <div class="hud"><span class="chip" id="sceneChip"></span><span class="chip brain" id="modeChip"></span><span class="chip shove" id="shoveChip" hidden>Shove!</span><span class="chip" id="timeChip"></span></div>
+    <div class="hint">Drag: turn · Scroll / pinch: zoom</div>
+  </div>
+  <aside>
+    <section class="box">
+      <h2>Test</h2>
+      <div class="scenes" id="scenes"></div>
+      <div class="seg" role="group" aria-label="Brain" style="margin-top:10px">
+        <button id="on" aria-pressed="true">Brain on</button><button id="off" aria-pressed="false">Rhythm only</button>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="play">Pause</button>
+        <button class="btn" id="restart">Restart</button>
+        <button class="btn" id="view">Reset view</button>
+      </div>
+      <div class="slider">
+        <span>Replay speed</span>
+        <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1" aria-label="Replay speed">
+        <span class="chip" id="speedVal">1×</span>
+      </div>
+    </section>
+    <section class="box">
+      <h2>This test, 10 s</h2>
+      <div class="tablewrap"><table id="stats"></table></div>
+      <p class="note">Speed off = how far its speed was from the command (averaged over 0.2 s). Turn off = same for turning. Tilt = how much the body leaned. In the limp-legs test, the limp legs have red servos.</p>
+    </section>
+    <section class="box">
+      <h2>Brain so far</h2>
+      <p class="note" id="info" style="margin:0"></p>
+    </section>
+  </aside>
+</div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById("stage");
+  const DATA = JSON.parse(document.getElementById("data").textContent);
+  if (!window.THREE || !THREE.OrbitControls) {
+    stage.insertAdjacentHTML("beforeend", '<p style="padding:24px">The 3D view could not load. Reload the page to try again.</p>');
+    return;
+  }
+  const COXA = 28, FEMUR = 55, TIBIA = 75, HALF = [72, 42];
+  let si = 0, brainOn = true, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, speed = 1, t = 0;
+
+  const info = DATA.info;
+  document.getElementById("info").textContent =
+    `Training iteration ${info.iteration.toLocaleString()} · ${info.steps.toLocaleString()} simulated steps (${(info.steps * 0.02 / 3600).toFixed(1)} hours of walking) · difficulty reached ${info.difficulty} of 1. Training runs all night; this page gets the newest brain when it's updated.`;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true;
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 5, 8000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49; controls.minDistance = 180; controls.maxDistance = 1800;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -400, right: 400, top: 400, bottom: -400, near: 10, far: 1500 });
+  scene.add(sun); scene.add(sun.target);
+  const world = new THREE.Group(); scene.add(world);
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0xe8e6dd, flatShading: false });
+  const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const servoMat = mat(0x2a5bd7), frameMat = mat(0xe9e6df), legMat = mat(0x3b4240), footMat = mat(0x1d2220);
+  function box(w, h, d, m, x = 0) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.x = x; b.castShadow = true; return b; }
+
+  // robot (8 legs)
+  const robot = new THREE.Group(); world.add(robot);
+  robot.add(box(HALF[0] * 2, 22, HALF[1] * 2, frameMat));
+  const top = box(51, 6, 23, mat(0x2d2d2d)); top.position.set(10, 14, 0); robot.add(top);
+  const eye = box(6, 14, 22, mat(0x222222)); eye.position.set(HALF[0] + 3, 0, 0); robot.add(eye);
+  const legs = DATA.scenes[0].brain.layout.map(([name, m, a]) => {
+    const root = new THREE.Group(); root.position.set(m[0], 0, -m[1]); root.rotation.y = a; robot.add(root);
+    const hip = new THREE.Group(); root.add(hip);
+    const sv = (m) => { m.userData.servo = true; return m; };
+    hip.add(sv(box(14, 24, 22, servoMat))); hip.add(box(COXA, 8, 12, legMat, COXA / 2));
+    const fem = new THREE.Group(); fem.position.x = COXA; hip.add(fem);
+    fem.add(sv(box(16, 22, 24, servoMat))); fem.add(box(FEMUR, 7, 10, legMat, FEMUR / 2));
+    const tib = new THREE.Group(); tib.position.x = FEMUR; fem.add(tib);
+    tib.add(sv(box(16, 22, 24, servoMat))); tib.add(box(TIBIA - 8, 6, 8, legMat, (TIBIA - 8) / 2));
+    const foot = new THREE.Mesh(new THREE.SphereGeometry(6, 14, 10), footMat); foot.position.x = TIBIA; foot.castShadow = true; tib.add(foot);
+    return { hip, fem, tib };
+  });
+  const arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 120, 0xc43d3d, 30, 18);
+  world.add(arrow); arrow.visible = false;
+
+  let ground = null, R = null;
+  function buildGround(g) {
+    if (ground) { world.remove(ground); ground.geometry.dispose(); }
+    const n = g.n, cell = g.cell * 1000, W = (n - 1) * cell;
+    const geo = new THREE.PlaneGeometry(W, W, n - 1, n - 1);
+    const pos = geo.attributes.position;
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      pos.setZ(r * n + c, g.h[(n - 1 - r) * n + c]);
+    }
+    geo.computeVertexNormals();
+    ground = new THREE.Mesh(geo, groundMat);
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+    ground.position.set(g.x0 * 1000 + W / 2, 0, -(g.y0 * 1000 + W / 2));
+    world.add(ground);
+  }
+  let rocks = [];
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0x8b8173 });
+  function buildRocks(list) {
+    rocks.forEach((m) => { world.remove(m); m.geometry.dispose(); });
+    rocks = (list || []).map(([x, y, z, sx, sy, sz, yaw]) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx * 2, sz * 2, sy * 2), rockMat);
+      m.position.set(x, z, -y); m.rotation.y = yaw * Math.PI / 180; m.castShadow = m.receiveShadow = true;
+      world.add(m); return m;
+    });
+  }
+  const limpMat = mat(0xb04a3a);
+  function load() {
+    const S = DATA.scenes[si];
+    R = brainOn ? S.brain : S.rhythm;
+    buildGround(R.ground);
+    buildRocks(R.rocks);
+    legs.forEach((leg, i) => leg.hip.traverse((o) => { if (o.isMesh && o.userData.servo) o.material = (R.lame || []).includes(i) ? limpMat : servoMat; }));
+    const g = R.gravity, g3 = new THREE.Vector3(g[0], g[2], -g[1]).normalize();
+    world.quaternion.setFromUnitVectors(g3, new THREE.Vector3(0, -1, 0));
+    document.getElementById("sceneChip").textContent = S.title;
+    document.getElementById("modeChip").textContent = brainOn ? "Brain on" : "Rhythm only";
+    document.querySelectorAll("#scenes button").forEach((b, i) => b.setAttribute("aria-pressed", i === si));
+    document.getElementById("on").setAttribute("aria-pressed", brainOn);
+    document.getElementById("off").setAttribute("aria-pressed", !brainOn);
+    const a = S.brain.stats, b = S.rhythm.stats;
+    const better = (x, y) => (x < y - 0.05 ? "good" : x > y + 0.05 ? "warn" : "");
+    const row = (label, k, unit, fmt = (v) => v) =>
+      `<tr><td>${label}</td><td class="${better(a[k], b[k])}">${fmt(a[k])}${unit}</td><td>${fmt(b[k])}${unit}</td></tr>`;
+    document.getElementById("stats").innerHTML = `<thead><tr><th></th><th>Brain on</th><th>Rhythm only</th></tr></thead><tbody>` +
+      row("Speed off", "speed_err", " cm/s") + row("Turn off", "turn_err", " rad/s") + row("Tilt (avg)", "tilt", "°") + row("Tilt (max)", "tilt_max", "°") +
+      `<tr><td>Moved</td><td>${a.moved_m.map((v) => v.toFixed(2)).join(", ")} m</td><td>${b.moved_m.map((v) => v.toFixed(2)).join(", ")} m</td></tr>` +
+      `<tr><td>Fell</td><td>${a.fell ? "yes" : "no"}</td><td>${b.fell ? "yes" : "no"}</td></tr></tbody>`;
+    t = 0; pose(0); resetView();
+  }
+  function pose(time) {
+    const fps = DATA.fps, last = R.pos.length - 1;
+    const k = Math.min(last - 1, Math.max(0, Math.floor(time * fps))), u = Math.min(1, Math.max(0, time * fps - k));
+    const lerp = (x, y) => x + (y - x) * u;
+    const p0 = R.pos[k], p1 = R.pos[k + 1];
+    robot.position.set(lerp(p0[0], p1[0]), lerp(p0[2], p1[2]), -lerp(p0[1], p1[1]));
+    const q0 = R.quat[k], q1 = R.quat[k + 1];
+    robot.quaternion.copy(new THREE.Quaternion(q0[1], q0[3], -q0[2], q0[0]).slerp(new THREE.Quaternion(q1[1], q1[3], -q1[2], q1[0]), u));
+    const a = R.q[k], b = R.q[k + 1];
+    legs.forEach((leg, i) => {
+      leg.hip.rotation.y = lerp(a[3 * i], b[3 * i]); leg.fem.rotation.z = lerp(a[3 * i + 1], b[3 * i + 1]); leg.tib.rotation.z = lerp(a[3 * i + 2], b[3 * i + 2]);
+    });
+    const push = R.push[k];
+    const shove = document.getElementById("shoveChip");
+    if (push) {
+      const dir = new THREE.Vector3(push[0], push[2], -push[1]);
+      const len = dir.length(); dir.normalize();
+      arrow.position.copy(robot.position).addScaledVector(dir, -(110 + len * 6)); arrow.position.y += 10;
+      arrow.setDirection(dir); arrow.setLength(70 + len * 5, 26, 16); arrow.visible = true;
+      shove.hidden = false; shove.textContent = `Shove ${len.toFixed(0)} N`;
+    } else { arrow.visible = false; shove.hidden = true; }
+    document.getElementById("timeChip").textContent = `${time.toFixed(1)} s`;
+    const wp = new THREE.Vector3(); robot.getWorldPosition(wp);
+    const d = wp.clone().sub(controls.target); d.y = 0;
+    controls.target.add(d); camera.position.add(d);
+    sun.position.set(wp.x + 150, 450, wp.z + 200); sun.target.position.copy(wp);
+  }
+  function resetView() {
+    const wp = new THREE.Vector3(); robot.getWorldPosition(wp);
+    camera.position.set(wp.x - 300, wp.y + 280, wp.z + 380); controls.target.copy(wp);
+  }
+
+  const sc = document.getElementById("scenes");
+  DATA.scenes.forEach((S, i) => { const b = document.createElement("button"); b.textContent = S.title; b.onclick = () => { si = i; load(); }; sc.appendChild(b); });
+  document.getElementById("on").onclick = () => { brainOn = true; load(); };
+  document.getElementById("off").onclick = () => { brainOn = false; load(); };
+  const playBtn = document.getElementById("play");
+  const setPlaying = (v) => { playing = v; playBtn.textContent = v ? "Pause" : "Play"; };
+  playBtn.onclick = () => setPlaying(!playing);
+  document.getElementById("restart").onclick = () => { t = 0; pose(0); resetView(); setPlaying(true); };
+  document.getElementById("view").onclick = resetView;
+  const sp = document.getElementById("speed");
+  sp.oninput = () => { speed = +sp.value; document.getElementById("speedVal").textContent = speed + "×"; };
+
+  function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  new ResizeObserver(resize).observe(stage);
+  function paintTheme() {
+    const el = document.documentElement;
+    const dark = el.dataset.theme === "dark" || (el.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    groundMat.color.set(dark ? 0x3a403b : 0xe8e6dd);
+  }
+  paintTheme();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+  new MutationObserver(paintTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  load(); resize(); setPlaying(playing);
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const end = (R.pos.length - 1) / DATA.fps;
+    if (playing) { t += dt * speed; if (t > end) { t = 0; resetView(); } }
+    pose(t); controls.update(); renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>

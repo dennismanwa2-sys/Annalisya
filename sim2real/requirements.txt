@@ -1,0 +1,7 @@
+mujoco>=3.3
+numpy
+gymnasium>=1.0
+matplotlib
+stable-baselines3>=2.3
+manifold3d  # 3D-printable parts (scripts/make_fit_test.py)
+opencv-python  # the referee (scripts/referee.py)

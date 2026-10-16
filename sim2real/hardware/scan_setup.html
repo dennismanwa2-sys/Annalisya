@@ -1,0 +1,359 @@
+<title>Laser Scan Setup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: the 3D scene on the left, the four steps and the laptop's live map on the right; stacked on phones. */
+:root {
+  --bg: #eef1f5; --stage: #dfe5ec; --panel: #f8f9fb; --fg: #1c2330; --muted: #5b6678;
+  --line: #d3d9e2; --accent: #d6342b; --accent-soft: #fbe3e1; --ok: #1f7a4d;
+  --display: "Barlow Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #12161d; --stage: #171c25; --panel: #1b212b; --fg: #e6eaf1; --muted: #98a3b5;
+    --line: #2c3442; --accent: #ff6b5e; --accent-soft: #3a2220; --ok: #5ccf94; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #12161d; --stage: #171c25; --panel: #1b212b; --fg: #e6eaf1; --muted: #98a3b5;
+  --line: #2c3442; --accent: #ff6b5e; --accent-soft: #3a2220; --ok: #5ccf94; color-scheme: dark; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100%; }
+.stage { position: relative; background: var(--stage); min-width: 0; min-height: 0; }
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.tag { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: 14px; pointer-events: none; display: grid; gap: 2px; }
+.tag h1 { margin: 0; font-family: var(--display); font-size: 30px; line-height: 1; }
+.tag p { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.controls { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); bottom: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
+button { font: 500 13px var(--body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 7px 12px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible, .step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+aside { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding-block: 16px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.step { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 10px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; background: var(--bg); }
+.step.on { border-color: var(--accent); background: var(--accent-soft); }
+.num { font-family: var(--display); font-size: 22px; font-weight: 700; color: var(--accent); line-height: 1; }
+.step h2 { margin: 0 0 3px; font-size: 14px; font-weight: 600; }
+.step p { margin: 0; line-height: 1.45; color: var(--fg); }
+.step .note { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+h3 { margin: 0; font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.mapwrap { display: grid; gap: 6px; }
+#map { width: 100%; max-width: 100%; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.legend { font-size: 12px; color: var(--muted); line-height: 1.4; }
+code, .cmd { font-family: var(--mono); font-size: 12px; }
+.cmd { display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; overflow-x: auto; white-space: nowrap; margin-top: 6px; }
+@media (max-width: 800px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 55vh auto; height: auto; }
+  aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+}
+</style>
+
+<div class="app">
+  <div class="stage" id="stage">
+    <div class="tag"><h1>Laser scan setup</h1><p>drag to look around · scroll to zoom · click a step on the right</p></div>
+    <div class="controls">
+      <button id="play">Pause turning</button>
+      <button id="reset">Start the scan over</button>
+      <button id="top">View from above</button>
+    </div>
+  </div>
+  <aside>
+    <h3>How to set it up</h3>
+    <ol class="steps" id="steps">
+      <li class="step" data-step="1" tabindex="0"><span class="num">1</span><div>
+        <h2>A plate, upside down, on something flat</h2>
+        <p>On the floor in the middle of the room, put a big flat book (carpet is too soft), and an upside-down plate on it. The plate is what you turn.</p></div></li>
+      <li class="step" data-step="2" tabindex="0"><span class="num">2</span><div>
+        <h2>A small box in the middle of the plate</h2>
+        <p>Any small box (shoebox, cereal box). Tape the Feather and the battery on top of it.</p></div></li>
+      <li class="step" data-step="3" tabindex="0"><span class="num">3</span><div>
+        <h2>The laser on the side of the box, facing out</h2>
+        <p>Tape the laser board standing up on one side of the box, the chip facing out into the room, level (not tilted up or down).</p>
+        <p class="note">Measure from the middle of the plate to the laser chip, for example 8 cm. That's the <code>--offset 0.08</code> below.</p></div></li>
+      <li class="step" data-step="4" tabindex="0"><span class="num">4</span><div>
+        <h2>Start the scan, then turn the plate slowly</h2>
+        <p>Run the command, wait for "Readings arriving", then turn the plate by its edge, on the side away from the laser so your hand never blocks it. One full turn in about a minute (here it turns faster).</p>
+        <span class="cmd">python -m scripts.hand_scan --host 172.20.10.3 --mode long --seconds 90 --offset 0.08</span></div></li>
+    </ol>
+    <div class="mapwrap">
+      <h3>What the laptop draws while you turn</h3>
+      <canvas id="map" width="600" height="600"></canvas>
+      <p class="legend">Red dots: where the laser hit something (walls, bed, dresser). Gray ring: directions where nothing was within reach (about 1.3 m). The red arrow is where the laser points now.</p>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById("stage");
+  if (!window.THREE || !THREE.OrbitControls) {
+    stage.insertAdjacentHTML("beforeend", '<p style="padding:80px 16px;font-family:monospace">The 3D library did not load. Check the internet connection and reload.</p>');
+    return;
+  }
+  // Room (meters): walls at x = +-1.3, y = +-1.5. z is up. The scan sits at the middle.
+  const ROOM = { x: 1.3, y: 1.5, h: 0.9 };
+  const RANGE = 1.3;               // what the real laser reached
+  const LASER_H = 0.11;            // laser height above the floor (book + plate + box side)
+  const OFFSET = 0.08;             // plate center -> laser chip
+  // Obstacles as boxes [x0, x1, y0, y1, height, color, name]
+  const STUFF = [
+    [-1.3, -0.45, -0.2, 1.5, 0.45, "#7a8fb5", "bed"],
+    [0.75, 1.3, -1.5, -0.95, 0.9, "#a07a55", "dresser"],
+    [-1.3, -0.75, -1.5, -1.05, 0.75, "#8f8f8f", "desk"],
+  ];
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 50);
+  camera.up.set(0, 0, 1);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.minDistance = 0.25;
+  controls.maxDistance = 8;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 0.8));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+  sun.position.set(2, -3, 5);
+  scene.add(sun);
+
+  const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, roughness: 0.8 }, o || {}));
+  function block(x0, x1, y0, y1, z0, z1, m) {
+    const g = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), m);
+    g.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    scene.add(g);
+    return g;
+  }
+  function label(text, x, y, z, size) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 128;
+    const g = c.getContext("2d");
+    g.fillStyle = "rgba(20,24,32,0.82)";
+    g.fillRect(0, 0, 512, 128);
+    g.fillStyle = "#fff";
+    g.font = "600 56px IBM Plex Sans, Arial, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, 256, 66);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+    s.position.set(x, y, z);
+    s.scale.set(size * 4, size, 1);
+    s.renderOrder = 10;
+    scene.add(s);
+    return s;
+  }
+
+  // Floor (carpet) and low walls
+  block(-ROOM.x, ROOM.x, -ROOM.y, ROOM.y, -0.01, 0, mat("#6d7076"));
+  const wallMat = mat("#d9dde3", { transparent: true, opacity: 0.55 });
+  block(-ROOM.x - 0.04, ROOM.x + 0.04, ROOM.y, ROOM.y + 0.04, 0, ROOM.h, wallMat);
+  block(-ROOM.x - 0.04, ROOM.x + 0.04, -ROOM.y - 0.04, -ROOM.y, 0, ROOM.h, wallMat);
+  block(ROOM.x, ROOM.x + 0.04, -ROOM.y, ROOM.y, 0, ROOM.h, wallMat);
+  block(-ROOM.x - 0.04, -ROOM.x, -ROOM.y, ROOM.y, 0, ROOM.h, wallMat);
+  for (const [x0, x1, y0, y1, h, c, name] of STUFF) {
+    block(x0, x1, y0, y1, 0, h, mat(c));
+    label(name, (x0 + x1) / 2, (y0 + y1) / 2, h + 0.12, 0.09);
+  }
+
+  // The setup: book, plate (turns), box with Feather + battery on top, laser on its side
+  const book = block(-0.16, 0.16, -0.12, 0.12, 0, 0.03, mat("#2f5d8a"));
+  const turner = new THREE.Group();          // everything on the plate turns together
+  turner.position.set(0, 0, 0.03);
+  scene.add(turner);
+  const plateMat = mat("#f2f2ee", { roughness: 0.4 });
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.02, 48), plateMat);
+  plate.rotation.x = Math.PI / 2;
+  plate.position.z = 0.01;
+  turner.add(plate);
+  const boxMat = mat("#c9a46b");
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 0.10), boxMat);
+  box.position.set(0, 0, 0.07);
+  turner.add(box);
+  const feather = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.023, 0.006), mat("#1d2a3a"));
+  feather.position.set(-0.02, 0.02, 0.123);
+  turner.add(feather);
+  const battery = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.037, 0.007), mat("#b8bcc4", { metalness: 0.4 }));
+  battery.position.set(0.0, -0.025, 0.1235);
+  turner.add(battery);
+  // laser board standing on the +x side of the box, chip facing out (+x)
+  const laserBoard = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.025, 0.018), mat("#20242c"));
+  laserBoard.position.set(OFFSET - 0.0015, 0, LASER_H - 0.03);
+  turner.add(laserBoard);
+  const chip = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.006, 0.004), mat("#000000", { emissive: 0x330000 }));
+  chip.position.set(OFFSET + 0.001, 0, LASER_H - 0.03);
+  turner.add(chip);
+  // beam (world space, updated each frame)
+  const beamGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+  const beam = new THREE.Line(beamGeo, new THREE.LineBasicMaterial({ color: 0xff2a1a }));
+  scene.add(beam);
+  const hitDot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
+  scene.add(hitDot);
+  // hand turning the plate from behind (opposite the laser)
+  const hand = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.025, 0.06, 4, 8) : new THREE.CylinderGeometry(0.025, 0.025, 0.11, 12), mat("#c68b5e"));
+  palm.rotation.z = Math.PI / 2;
+  palm.position.set(-0.16, 0, 0.05);
+  hand.add(palm);
+  turner.add(hand);
+  // turning arrow ring
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.006, 8, 64, Math.PI * 1.5), new THREE.MeshBasicMaterial({ color: 0xd6342b }));
+  ring.position.z = 0.06;
+  scene.add(ring);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.045, 16), new THREE.MeshBasicMaterial({ color: 0xd6342b }));
+  tip.position.set(0, -0.19, 0.06);
+  tip.rotation.z = 0;
+  scene.add(tip);
+  const ringLabel = label("turn slowly", 0, -0.30, 0.07, 0.05);
+
+  // Labels on the setup (they turn with it)
+  const tags = {
+    1: [label("upside-down plate", 0.0, 0.0, 0.0, 0.035), () => new THREE.Vector3(0.0, 0.17, 0.05)],
+    2: [label("box + Feather + battery", 0, 0, 0, 0.035), () => new THREE.Vector3(0, 0, 0.19)],
+    3: [label("laser, chip facing out", 0, 0, 0, 0.035), () => new THREE.Vector3(OFFSET + 0.05, 0, 0.14)],
+    4: [label("your hand here (behind)", 0, 0, 0, 0.035), () => new THREE.Vector3(-0.2, 0, 0.12)],
+  };
+
+  // ---------- the scan ----------
+  function cast(px, py, a) {
+    // distance along direction a from (px, py) to the first wall or object taller than the laser
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let best = Infinity;
+    const boxes = [[-ROOM.x, ROOM.x, -ROOM.y, ROOM.y, 9, true]].concat(
+      STUFF.filter(s => s[4] > LASER_H).map(s => [s[0], s[1], s[2], s[3], s[4], false]));
+    for (const [x0, x1, y0, y1, h, inside] of boxes) {
+      for (const [axis, v] of [["x", x0], ["x", x1], ["y", y0], ["y", y1]]) {
+        const d = axis === "x" ? (dx ? (v - px) / dx : -1) : (dy ? (v - py) / dy : -1);
+        if (d <= 1e-6) continue;
+        const hx = px + dx * d, hy = py + dy * d;
+        const on = axis === "x" ? (hy >= y0 - 1e-6 && hy <= y1 + 1e-6) : (hx >= x0 - 1e-6 && hx <= x1 + 1e-6);
+        if (on && d < best) best = d;
+      }
+    }
+    return best;
+  }
+
+  const mapCanvas = document.getElementById("map");
+  const mctx = mapCanvas.getContext("2d");
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  let readings = [];
+  function drawMap(angle) {
+    const W = mapCanvas.width, s = W / 3.4, c = W / 2;
+    mctx.clearRect(0, 0, W, W);
+    mctx.strokeStyle = css("--line");
+    mctx.lineWidth = 1;
+    for (let r = 0.5; r <= 1.5; r += 0.5) {
+      mctx.beginPath(); mctx.arc(c, c, r * s, 0, 2 * Math.PI); mctx.stroke();
+      mctx.fillStyle = css("--muted");
+      mctx.font = "20px IBM Plex Mono, monospace";
+      mctx.fillText(r.toFixed(1) + " m", c + r * s * 0.71 + 4, c - r * s * 0.71 - 4);
+    }
+    for (const [a, d] of readings) {
+      if (d === null) {
+        mctx.fillStyle = css("--muted");
+        mctx.globalAlpha = 0.5;
+        mctx.fillRect(c + Math.cos(a) * RANGE * s * 1.04 - 2, c - Math.sin(a) * RANGE * s * 1.04 - 2, 4, 4);
+        mctx.globalAlpha = 1;
+      } else {
+        mctx.fillStyle = css("--accent");
+        mctx.fillRect(c + Math.cos(a) * d * s - 3, c - Math.sin(a) * d * s - 3, 6, 6);
+      }
+    }
+    mctx.strokeStyle = css("--accent");
+    mctx.lineWidth = 3;
+    mctx.beginPath(); mctx.moveTo(c, c); mctx.lineTo(c + Math.cos(angle) * 0.5 * s, c - Math.sin(angle) * 0.5 * s); mctx.stroke();
+    mctx.fillStyle = css("--ok");
+    mctx.beginPath(); mctx.arc(c, c, 7, 0, 2 * Math.PI); mctx.fill();
+  }
+
+  // ---------- steps ----------
+  const VIEWS = {
+    0: [new THREE.Vector3(1.9, -2.3, 1.7), new THREE.Vector3(0, 0, 0.1)],
+    1: [new THREE.Vector3(0.45, -0.55, 0.35), new THREE.Vector3(0, 0, 0.04)],
+    2: [new THREE.Vector3(0.4, -0.5, 0.45), new THREE.Vector3(0, 0, 0.1)],
+    3: [new THREE.Vector3(0.45, -0.25, 0.22), new THREE.Vector3(0.06, 0, 0.08)],
+    4: [new THREE.Vector3(0.9, -1.2, 0.8), new THREE.Vector3(0, 0, 0.08)],
+    top: [new THREE.Vector3(0.001, -0.001, 4.2), new THREE.Vector3(0, 0, 0)],
+  };
+  let tween = null, step = 0;
+  function view(key) {
+    const [p, t] = VIEWS[key];
+    tween = { p0: camera.position.clone(), t0: controls.target.clone(), p, t, k: 0 };
+  }
+  function setStep(n) {
+    step = n;
+    document.querySelectorAll(".step").forEach(li => li.classList.toggle("on", +li.dataset.step === n));
+    for (const [k, [sprite]] of Object.entries(tags)) sprite.visible = !n || +k === n;
+    view(n);
+  }
+  document.querySelectorAll(".step").forEach(li => {
+    li.addEventListener("click", () => setStep(+li.dataset.step));
+    li.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setStep(+li.dataset.step); } });
+  });
+  camera.position.copy(VIEWS[0][0]);
+  controls.target.copy(VIEWS[0][1]);
+
+  let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const playBtn = document.getElementById("play");
+  const syncPlay = () => { playBtn.textContent = playing ? "Pause turning" : "Turn the plate"; };
+  syncPlay();
+  playBtn.onclick = () => { playing = !playing; syncPlay(); };
+  document.getElementById("reset").onclick = () => { readings = []; angle = 0; };
+  document.getElementById("top").onclick = () => view("top");
+
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(stage);
+  resize();
+
+  let angle = 0, last = performance.now(), sinceRead = 0;
+  const TURN_SECONDS = 24;   // one full turn in the picture (do it slower for real)
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (playing) {
+      angle += dt * 2 * Math.PI / TURN_SECONDS;
+      sinceRead += dt;
+    }
+    turner.rotation.z = angle;
+    ring.rotation.z = angle * 0.0;
+    // laser position and beam in the room
+    const lx = Math.cos(angle) * OFFSET, ly = Math.sin(angle) * OFFSET;
+    let d = cast(lx, ly, angle);
+    const hit = d <= RANGE;
+    const len = hit ? d : RANGE;
+    const z = LASER_H;
+    beamGeo.setFromPoints([new THREE.Vector3(lx, ly, z), new THREE.Vector3(lx + Math.cos(angle) * len, ly + Math.sin(angle) * len, z)]);
+    hitDot.visible = hit;
+    hitDot.position.set(lx + Math.cos(angle) * len, ly + Math.sin(angle) * len, z);
+    if (playing && sinceRead > 0.05) {
+      sinceRead = 0;
+      readings.push([angle % (2 * Math.PI), hit ? d + OFFSET : null]);
+      if (readings.length > 2400) readings.shift();
+    }
+    // labels follow the turning setup
+    for (const [sprite, at] of Object.values(tags)) {
+      const p = at();
+      sprite.position.set(p.x * Math.cos(angle) - p.y * Math.sin(angle), p.x * Math.sin(angle) + p.y * Math.cos(angle), p.z);
+    }
+    if (tween) {
+      tween.k = Math.min(tween.k + dt * 1.6, 1);
+      const k = tween.k * tween.k * (3 - 2 * tween.k);
+      camera.position.lerpVectors(tween.p0, tween.p, k);
+      controls.target.lerpVectors(tween.t0, tween.t, k);
+      if (tween.k >= 1) tween = null;
+    }
+    controls.update();
+    renderer.render(scene, camera);
+    drawMap(angle);
+    requestAnimationFrame(frame);
+  }
+  setStep(0);
+  requestAnimationFrame(frame);
+})();
+</script>

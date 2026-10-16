@@ -1,0 +1,241 @@
+<title>Spider Physics</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: same workbench as Spider Walker — replay stage left, leg-count switch + measured results right; stacks on phones. */
+:root {
+  --bg: #f1f2ee; --stage: #e6e8e1; --panel: #fbfbf8; --fg: #1d2220; --muted: #5d6661; --line: #d4d8cf;
+  --servo: #2a5bd7; --servo-soft: #dfe7fb; --swing: #d9822b; --ok: #23885a; --bad: #c43d3d;
+  --display: "Saira Condensed", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d; --line: #2f3631;
+    --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141715; --stage: #1a1e1b; --panel: #1e2320; --fg: #e7ebe6; --muted: #9aa49d; --line: #2f3631;
+  --servo: #6f97f2; --servo-soft: #25314b; --swing: #e89a4d; --ok: #47b37f; --bad: #e06464; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 14px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
+h1 { font-family: var(--display); font-weight: 700; font-size: 30px; margin: 0; }
+header p { margin: 0; color: var(--muted); max-width: 72ch; }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; }
+@media (max-width: 880px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
+.stage { position: relative; background: var(--stage); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; height: min(66vh, 620px); min-height: 380px; }
+@media (max-width: 880px) { .stage { height: 380px; min-height: 0; } }
+.stage canvas { display: block; width: 100%; height: 100%; }
+.hud { position: absolute; left: 12px; top: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; }
+.chip { font-family: var(--mono); font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); }
+.hint { position: absolute; right: 12px; bottom: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.box h2 { font-family: var(--display); font-weight: 500; font-size: 17px; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 8px; color: var(--muted); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: 500 14px var(--body); padding: 8px 6px; border: 0; background: transparent; color: var(--fg); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--servo); color: #fff; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.btn { font: 500 14px var(--body); padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.btn.primary { background: var(--servo); border-color: var(--servo); color: #fff; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--servo); outline-offset: 2px; }
+.slider { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 10px; }
+.slider input { width: 100%; accent-color: var(--servo); }
+.note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th, td { text-align: right; padding: 4px 5px; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+td { font-family: var(--mono); }
+th.cur, td.cur { background: var(--servo-soft); }
+td.good { color: var(--ok); } td.warn { color: var(--bad); }
+</style>
+
+<header>
+  <h1>Spider Physics</h1>
+  <p>Real physics replays from the MuJoCo simulator: MG90S-strength servos, gravity, friction, 3 joints per leg. Same walking speed (6 cm/s) for 4, 6 and 8 legs.</p>
+</header>
+
+<div class="wrap">
+  <div class="stage" id="stage">
+    <div class="hud"><span class="chip" id="gaitChip"></span><span class="chip" id="timeChip"></span></div>
+    <div class="hint">Drag: turn · Scroll / pinch: zoom</div>
+  </div>
+  <aside>
+    <section class="box">
+      <h2>Legs</h2>
+      <div class="seg" role="group" aria-label="Number of legs">
+        <button data-n="4">4 legs</button><button data-n="6">6 legs</button><button data-n="8">8 legs</button>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="play">Pause</button>
+        <button class="btn" id="restart">Restart</button>
+        <button class="btn" id="view">Reset view</button>
+      </div>
+      <div class="slider">
+        <span>Replay speed</span>
+        <input type="range" id="speed" min="0.25" max="2" step="0.25" value="1" aria-label="Replay speed">
+        <span class="chip" id="speedVal">1×</span>
+      </div>
+    </section>
+    <section class="box">
+      <h2>Measured at 6 cm/s</h2>
+      <div class="tablewrap"><table id="stats"></table></div>
+      <p class="note">Bob = how much the body bounces up and down. Rock = how much it tilts. Maxed = share of time some servo is at full strength (it can't push harder).</p>
+    </section>
+    <section class="box">
+      <h2>Top speed</h2>
+      <div class="tablewrap"><table id="speeds"></table></div>
+      <p class="note" id="speedNote"></p>
+    </section>
+  </aside>
+</div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById("stage");
+  const DATA = JSON.parse(document.getElementById("data").textContent);
+  if (!window.THREE || !THREE.OrbitControls) {
+    stage.insertAdjacentHTML("beforeend", '<p style="padding:24px">The 3D view could not load. Reload the page to try again.</p>');
+    return;
+  }
+  const COXA = 28, FEMUR = 55, TIBIA = 75;
+  let n = 6, playing = !matchMedia("(prefers-reduced-motion: reduce)").matches, speed = 1, t = 0;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true;
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 1, 5, 6000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49; controls.minDistance = 180; controls.maxDistance = 1500;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 0.75));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+  sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 10, far: 1000 });
+  scene.add(sun); scene.add(sun.target);
+  const floorMat = new THREE.MeshLambertMaterial({ color: 0xf7f7f3 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), floorMat);
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const grid = new THREE.GridHelper(1600, 32, 0x000000, 0x000000);
+  grid.material.transparent = true; grid.material.opacity = 0.12; grid.position.y = 0.3; scene.add(grid);
+
+  const mat = (c) => new THREE.MeshLambertMaterial({ color: c });
+  const servoMat = mat(0x2a5bd7), frameMat = mat(0xe9e6df), legMat = mat(0x3b4240), footMat = mat(0x1d2220);
+  function box(w, h, d, m, x = 0) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.x = x; b.castShadow = true; return b; }
+
+  let robot = null;
+  function build() {
+    if (robot) { scene.remove(robot.group); }
+    const R = DATA.replays[n];
+    const group = new THREE.Group(); scene.add(group);
+    const plate = box(R.half[0] * 2, 22, R.half[1] * 2, frameMat); group.add(plate);
+    const top = box(51, 6, 23, mat(0x2d2d2d)); top.position.set(10, 14, 0); group.add(top);
+    const eye = box(6, 14, 22, mat(0x222222)); eye.position.set(R.half[0] + 3, 0, 0); group.add(eye);
+    const legs = R.layout.map(([name, m, a]) => {
+      const root = new THREE.Group(); root.position.set(m[0], 0, -m[1]); root.rotation.y = a; group.add(root);
+      const hip = new THREE.Group(); root.add(hip);
+      hip.add(box(14, 24, 22, servoMat)); hip.add(box(COXA, 8, 12, legMat, COXA / 2));
+      const fem = new THREE.Group(); fem.position.x = COXA; hip.add(fem);
+      fem.add(box(16, 22, 24, servoMat)); fem.add(box(FEMUR, 7, 10, legMat, FEMUR / 2));
+      const tib = new THREE.Group(); tib.position.x = FEMUR; fem.add(tib);
+      tib.add(box(16, 22, 24, servoMat)); tib.add(box(TIBIA, 6, 8, legMat, TIBIA / 2));
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(6, 14, 10), footMat); foot.position.x = TIBIA; foot.castShadow = true; tib.add(foot);
+      return { hip, fem, tib };
+    });
+    robot = { group, legs, R };
+    document.getElementById("gaitChip").textContent = `${n} legs · ${R.gait}`;
+    document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.n === n));
+    renderStats(); t = 0; pose(0); resetView();
+  }
+
+  function frameAt(time) {
+    const R = robot.R, k = Math.min(R.t.length - 2, Math.max(0, Math.floor(time * 30)));
+    const u = Math.min(1, Math.max(0, time * 30 - k));
+    return { k, u };
+  }
+  function pose(time) {
+    const R = robot.R, { k, u } = frameAt(time);
+    const lerp = (a, b) => a + (b - a) * u;
+    const p0 = R.pos[k], p1 = R.pos[k + 1];
+    robot.group.position.set(lerp(p0[0], p1[0]), lerp(p0[2], p1[2]), -lerp(p0[1], p1[1]));
+    const q0 = R.quat[k], q1 = R.quat[k + 1];
+    const qa = new THREE.Quaternion(q0[1], q0[3], -q0[2], q0[0]), qb = new THREE.Quaternion(q1[1], q1[3], -q1[2], q1[0]);
+    robot.group.quaternion.copy(qa.slerp(qb, u));
+    const a = R.q[k], b = R.q[k + 1];
+    robot.legs.forEach((leg, i) => {
+      leg.hip.rotation.y = lerp(a[3 * i], b[3 * i]);
+      leg.fem.rotation.z = lerp(a[3 * i + 1], b[3 * i + 1]);
+      leg.tib.rotation.z = lerp(a[3 * i + 2], b[3 * i + 2]);
+    });
+    document.getElementById("timeChip").textContent = time < R.settle ? "Standing up" : `Walking ${(time - R.settle).toFixed(1)} s`;
+    const x = robot.group.position.x, dx = x - controls.target.x;
+    controls.target.x += dx; camera.position.x += dx;
+    grid.position.x = Math.round(x / 50) * 50;
+    sun.position.set(x + 150, 400, 200); sun.target.position.set(x, 0, 0);
+  }
+  function resetView() {
+    const x = robot ? robot.group.position.x : 0;
+    camera.position.set(x - 280, 260, 360); controls.target.set(x, 40, 0);
+  }
+
+  function renderStats() {
+    const S = DATA.stats, ns = [4, 6, 8];
+    const cls = (k, v) => (k === "fell" ? (v ? "warn" : "good") : "");
+    const rows = [
+      ["Servos", (s) => s.servos], ["Weight", (s) => s.mass_kg.toFixed(2) + " kg"],
+      ["Bob", (s) => s.bob_mm.toFixed(1) + " mm"], ["Rock", (s) => Math.max(s.roll_deg, s.pitch_deg).toFixed(1) + "°"],
+      ["Drift sideways", (s) => s.sideways_mm.toFixed(0) + " mm"], ["Maxed", (s) => s.servo_maxed_pct.toFixed(0) + "%"],
+      ["Current (avg / peak)", (s) => `${s.amps_avg.toFixed(1)} / ${s.amps_peak.toFixed(1)} A`],
+    ];
+    document.getElementById("stats").innerHTML = `<thead><tr><th></th>${ns.map((m) => `<th class="${m === n ? "cur" : ""}">${m} legs</th>`).join("")}</tr></thead><tbody>` +
+      rows.map(([label, f]) => `<tr><td>${label}</td>${ns.map((m) => `<td class="${m === n ? "cur" : ""}">${f(S[m])}</td>`).join("")}</tr>`).join("") + "</tbody>";
+    const T = DATA.top_speed;
+    document.getElementById("speeds").innerHTML = `<thead><tr><th>Asked for</th>${ns.map((m) => `<th class="${m === n ? "cur" : ""}">${m} legs</th>`).join("")}</tr></thead><tbody>` +
+      T.asked.map((v, i) => `<tr><td>${v} cm/s</td>${ns.map((m) => { const r = T.got[m][i]; return `<td class="${m === n ? "cur " : ""}${r.ok ? "good" : "warn"}">${r.v.toFixed(1)}</td>`; }).join("")}</tr>`).join("") + "</tbody>";
+    document.getElementById("speedNote").textContent = "Speed it actually reached (cm/s). Red = skidding, hopping or servos maxed out most of the time.";
+  }
+
+  document.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => { n = +b.dataset.n; build(); }));
+  const playBtn = document.getElementById("play");
+  const setPlaying = (v) => { playing = v; playBtn.textContent = v ? "Pause" : "Play"; };
+  playBtn.onclick = () => setPlaying(!playing);
+  document.getElementById("restart").onclick = () => { t = 0; pose(0); resetView(); setPlaying(true); };
+  document.getElementById("view").onclick = resetView;
+  const sp = document.getElementById("speed");
+  sp.oninput = () => { speed = +sp.value; document.getElementById("speedVal").textContent = speed + "×"; };
+
+  function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  new ResizeObserver(resize).observe(stage);
+  function paintTheme() {
+    const el = document.documentElement;
+    const dark = el.dataset.theme === "dark" || (el.dataset.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    floorMat.color.set(dark ? 0x2a302c : 0xf7f7f3); grid.material.color.set(dark ? 0xffffff : 0x000000);
+  }
+  paintTheme();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme);
+  new MutationObserver(paintTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  build(); resize(); setPlaying(playing);
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const end = robot.R.t[robot.R.t.length - 1];
+    if (playing) { t += dt * speed; if (t > end) { t = 0; resetView(); } }
+    pose(t); controls.update(); renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
