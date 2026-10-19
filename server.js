@@ -3353,8 +3353,18 @@ async function verifyPin(pin) {
 
 // Which tools require the PIN
 const PIN_PROTECTED_TOOLS = ["search_emails", "read_email", "send_email", "search_documents", "save_journal", "search_journal", "recent_journal"];
+// === Screen sharing (view-only) ===
+const http = require("http");
+const { attachScreenShare } = require("./screenshare");
+
+app.get("/screen", (req, res) => {
+  res.sendFile(__dirname + "/screen.html");
+});
+
 // === Start the server ===
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
+const server = http.createServer(app);
+attachScreenShare(server, { password: process.env.APP_PASSWORD });
+server.listen(PORT, () => {
   console.log(`Annalisya server running at http://localhost:${PORT}`);
 });

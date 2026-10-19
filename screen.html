@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Anna — Screen</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #0b0b0f; color: #e7e7ea;
+    font: 14px/1.4 -apple-system, system-ui, sans-serif;
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px; background: #15151c; border-bottom: 1px solid #262630;
+  }
+  header h1 { font-size: 14px; font-weight: 600; margin: 0; }
+  header .stats { margin-left: auto; color: #8a8a99; font-variant-numeric: tabular-nums; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; display: inline-block; }
+  .dot.live { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+  #stage { flex: 1; display: grid; place-items: center; overflow: hidden; background: #000; }
+  #screen { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; }
+  #gate {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background: #0b0b0f; z-index: 10;
+  }
+  #gate form {
+    background: #15151c; padding: 28px; border-radius: 12px;
+    border: 1px solid #262630; display: flex; flex-direction: column; gap: 12px; width: 280px;
+  }
+  #gate h2 { margin: 0 0 4px; font-size: 16px; }
+  #gate input {
+    padding: 10px 12px; border-radius: 8px; border: 1px solid #333;
+    background: #0b0b0f; color: #e7e7ea; font-size: 14px;
+  }
+  #gate button {
+    padding: 10px; border-radius: 8px; border: 0; background: #4b6ef5;
+    color: #fff; font-weight: 600; cursor: pointer;
+  }
+  #gate .err { color: #ff6b6b; min-height: 16px; font-size: 13px; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="dot" id="dot"></span>
+    <h1>Anna · Screen</h1>
+    <span class="stats" id="stats">—</span>
+  </header>
+  <div id="stage"><img id="screen" alt="" /></div>
+
+  <div id="gate">
+    <form id="gateForm">
+      <h2>View screen</h2>
+      <input type="password" id="pw" placeholder="App password" autocomplete="current-password" autofocus />
+      <button type="submit">Connect</button>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+
+<script>
+(function () {
+  const img = document.getElementById("screen");
+  const dot = document.getElementById("dot");
+  const stats = document.getElementById("stats");
+  const gate = document.getElementById("gate");
+  const form = document.getElementById("gateForm");
+  const err = document.getElementById("err");
+
+  let url = null;              // last object URL, revoked each frame to free memory
+  let frames = 0, bytes = 0, lastTick = Date.now();
+
+  function connect(password) {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/screen?password=${encodeURIComponent(password)}`);
+    ws.binaryType = "arraybuffer";
+
+    ws.onopen = () => {
+      gate.style.display = "none";
+      dot.classList.add("live");
+      try { localStorage.setItem("anna_screen_pw", password); } catch {}
+    };
+    ws.onmessage = (ev) => {
+      const blob = new Blob([ev.data], { type: "image/jpeg" });
+      const next = URL.createObjectURL(blob);
+      // Revoke the previous frame's URL only once the new one is painted.
+      img.onload = () => { if (url) URL.revokeObjectURL(url); url = next; };
+      img.src = next;
+      frames++; bytes += ev.data.byteLength;
+    };
+    ws.onclose = (e) => {
+      dot.classList.remove("live");
+      if (e.code === 1006 || e.reason === "" && frames === 0) {
+        // Likely auth failure or server gone.
+        gate.style.display = "grid";
+        err.textContent = frames === 0 ? "Connection refused — check the password." : "Disconnected.";
+      } else {
+        stats.textContent = "disconnected";
+      }
+    };
+    ws.onerror = () => { dot.classList.remove("live"); };
+  }
+
+  // Live fps / bandwidth readout.
+  setInterval(() => {
+    const now = Date.now(), dt = (now - lastTick) / 1000;
+    if (dt >= 1) {
+      const fps = (frames / dt).toFixed(0);
+      const kbps = ((bytes / dt) / 1024).toFixed(0);
+      if (dot.classList.contains("live")) stats.textContent = `${fps} fps · ${kbps} KB/s`;
+      frames = 0; bytes = 0; lastTick = now;
+    }
+  }, 1000);
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const pw = document.getElementById("pw").value;
+    if (pw) connect(pw);
+  });
+
+  // Offer the remembered password but still require a click (so a borrowed
+  // device doesn't auto-connect).
+  try {
+    const saved = localStorage.getItem("anna_screen_pw");
+    if (saved) document.getElementById("pw").value = saved;
+  } catch {}
+})();
+</script>
+</body>
+</html>
