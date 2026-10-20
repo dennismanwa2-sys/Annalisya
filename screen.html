@@ -231,6 +231,18 @@
     clearTimeout(instrTimer);
     instrTimer = setTimeout(sendWatch, 600);
   });
+  // Enter = apply & start watching; Shift+Enter = new line.
+  instruction.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!toggle.checked) {
+        toggle.checked = true;
+        toggleLabel.textContent = "Auto-notes ON";
+      }
+      sendWatch();
+      instruction.blur();
+    }
+  });
 
   // Offer the remembered password but still require a click (so a borrowed
   // device doesn't auto-connect).
