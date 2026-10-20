@@ -16,6 +16,7 @@ const http = require("http");
 const { attachScreenShare } = require("./screenshare");
 const { createWatcher } = require("./screenwatch");
 const { createPushover } = require("./pushover");
+const { createBrain } = require("./brain");
 
 const PASSWORD = process.env.APP_PASSWORD;
 if (!PASSWORD) {
@@ -39,10 +40,12 @@ const server = http.createServer(app);
 // frames and push notes back to the page.
 let share;
 const pushover = createPushover();
+const brain = createBrain();
 const watcher = createWatcher({
   getLatestFrame: () => share && share.getLatestFrame(),
   broadcast: (obj) => share && share.broadcastJSON(obj),
   pushover,
+  getBrainText: () => brain.getText(),
 });
 
 share = attachScreenShare(server, {
@@ -60,10 +63,16 @@ share = attachScreenShare(server, {
   },
 });
 
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, "0.0.0.0", async () => {
   console.log(`\n  Screen server running.`);
   console.log(`  On this computer:   http://localhost:${PORT}/screen`);
   console.log(`  From other devices: http://<this-computer-ip>:${PORT}/screen`);
   console.log(`  (over Tailscale, use this machine's 100.x.y.z address)`);
-  console.log(`  Model for auto-notes: ${process.env.SCREEN_MODEL || "claude-opus-5-5"}\n`);
+  console.log(`  Model for auto-notes: ${process.env.SCREEN_MODEL || "claude-opus-5-5"}`);
+  try {
+    const b = await brain.reload();
+    console.log(`  Brain: ${b.files} file(s), ${b.chars} chars of reference notes loaded.\n`);
+  } catch (e) {
+    console.log(`  Brain: none loaded (${e.message}).\n`);
+  }
 });

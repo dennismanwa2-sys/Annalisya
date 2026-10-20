@@ -60,6 +60,22 @@
   }
   .note .t { color: #6a6a78; font-size: 11px; margin-bottom: 4px; }
   .note .answer { color: #3ddc84; font-weight: 700; margin-bottom: 4px; }
+  .note .q { font-weight: 600; margin-bottom: 8px; white-space: pre-wrap; }
+  .choices { display: flex; flex-direction: column; gap: 6px; }
+  .choice {
+    text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid #333;
+    background: #0b0b0f; color: #e7e7ea; font: inherit; cursor: pointer;
+    transition: background .1s, border-color .1s;
+  }
+  .choice:hover:not(.locked) { background: #1d1d26; border-color: #4b6ef5; }
+  .choice .lab { font-weight: 700; margin-right: 8px; color: #8a8a99; }
+  .choice.correct { background: rgba(61,220,132,.16); border-color: #3ddc84; color: #e7ffee; }
+  .choice.correct .lab { color: #3ddc84; }
+  .choice.wrong { background: rgba(255,107,107,.16); border-color: #ff6b6b; color: #ffecec; }
+  .choice.wrong .lab { color: #ff6b6b; }
+  .choice.locked { cursor: default; }
+  .explain { margin-top: 8px; font-size: 12.5px; color: #b9b9c6; display: none; white-space: pre-wrap; }
+  .explain.show { display: block; }
   #notes .empty { color: #6a6a78; font-size: 13px; text-align: center; margin-top: 20px; }
   @media (max-width: 640px) {
     #main { flex-direction: column; }
@@ -162,6 +178,65 @@
     notes.prepend(el);
   }
 
+  function addMcq(data) {
+    const empty = notes.querySelector(".empty");
+    if (empty) empty.remove();
+    const el = document.createElement("div");
+    el.className = "note";
+
+    const t = document.createElement("div");
+    t.className = "t";
+    t.textContent = new Date(data.at || Date.now()).toLocaleTimeString();
+    el.appendChild(t);
+
+    const q = document.createElement("div");
+    q.className = "q";
+    q.textContent = data.question || "Question";
+    el.appendChild(q);
+
+    const list = document.createElement("div");
+    list.className = "choices";
+    const explain = document.createElement("div");
+    explain.className = "explain";
+    explain.textContent = data.explanation || "";
+
+    const buttons = [];
+    let answered = false;
+
+    function reveal(selectedLabel) {
+      answered = true;
+      buttons.forEach((b) => {
+        b.classList.add("locked");
+        if (b.dataset.label === data.correct) b.classList.add("correct");
+        if (selectedLabel && b.dataset.label === selectedLabel && selectedLabel !== data.correct) {
+          b.classList.add("wrong");
+        }
+      });
+      if (data.explanation) explain.classList.add("show");
+    }
+
+    (data.choices || []).forEach((c) => {
+      const b = document.createElement("button");
+      b.className = "choice";
+      b.dataset.label = c.label;
+      const lab = document.createElement("span");
+      lab.className = "lab";
+      lab.textContent = c.label;
+      b.appendChild(lab);
+      b.appendChild(document.createTextNode(c.text));
+      b.addEventListener("click", () => { if (!answered) reveal(c.label); });
+      list.appendChild(b);
+      buttons.push(b);
+    });
+
+    el.appendChild(list);
+    el.appendChild(explain);
+    notes.prepend(el);
+
+    // If the user explicitly asked to be shown the answer, reveal immediately.
+    if (data.revealed) reveal(null);
+  }
+
   function sendWatch() {
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     socket.send(JSON.stringify({
@@ -192,6 +267,7 @@
       if (typeof ev.data === "string") {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
         if (msg.type === "note") addNote(msg.text, msg.at, msg.answer);
+        else if (msg.type === "mcq") addMcq(msg);
         else if (msg.type === "session-cleared") clearNotesPanel();
         else if (msg.type === "watch-status") {
           toggle.checked = !!msg.enabled;

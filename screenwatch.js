@@ -21,6 +21,7 @@ function createWatcher(opts = {}) {
     getLatestFrame,          // () => Buffer|null   (from attachScreenShare)
     broadcast,               // (obj) => void       (pushes notes to the page)
     pushover,                // optional { send(title, message) }
+    getBrainText,            // optional () => string  (class reference notes)
   } = opts;
 
   if (!apiKey) {
@@ -101,14 +102,22 @@ function createWatcher(opts = {}) {
       "nothing more. No preamble, no 'I see...', no description of the app or " +
       "context, no commentary, no extra observations. If the instruction says " +
       "'note the important dates', the note is just the dates.\n" +
+      "MULTIPLE-CHOICE QUESTIONS:\n" +
+      "- Whenever a multiple-choice question is on screen, ALWAYS fill 'choices' " +
+      "as an array like [{\"label\":\"A\",\"text\":\"...\"}, ...] with every option " +
+      "exactly as written, and put the correct option's label in 'correct' " +
+      "(e.g. 'C') with a brief reason in 'note'. Do this even if the user only " +
+      "asked for the question and choices — the correct answer stays hidden from " +
+      "them until they pick one, it is only used to grade their choice.\n" +
       "ANSWERING QUESTIONS:\n" +
-      "- If the instruction asks you to answer a question that is on screen, " +
-      "put the correct choice/answer in the 'answer' field (short: e.g. 'B' or " +
-      "'B — Mitochondria'), and put a brief explanation of WHY it is correct in " +
-      "'note'. Put a short identifier of the question itself (the stem, trimmed) " +
-      "in the 'question' field so the same question is not answered twice. " +
-      "If you are not answering a question, leave 'answer' and 'question' empty " +
-      "and put what was asked in 'note'.\n" +
+      "- If the instruction EXPLICITLY asks you to give/show the answer, also put " +
+      "the correct choice/answer in the 'answer' field. If the user only asked to " +
+      "write the question and its choices (NOT the answer), leave 'answer' EMPTY " +
+      "(but still fill 'correct' and 'choices' as above). " +
+      "Put a short identifier of the question (the stem, trimmed) in 'question' " +
+      "so the same question is not posted twice. " +
+      "For a non-question note, leave 'question'/'answer'/'choices'/'correct' " +
+      "empty and put what was asked in 'note'.\n" +
       "SESSION MEMORY (for multi-part questions):\n" +
       "- You may be shown 'Earlier this session' context below — things seen a " +
       "moment ago (a graph, a table, data) that are no longer on screen. You MAY " +
@@ -119,9 +128,17 @@ function createWatcher(opts = {}) {
       "if there is nothing worth remembering. This is for your own later use, not " +
       "shown to the user.\n" +
       'FORMAT: Respond with ONLY a JSON object: ' +
-      '{"relevant": boolean, "question": string, "answer": string, "note": string, "memory": string}. ' +
-      "When relevant is false, 'question'/'answer'/'note' are empty (but you may " +
-      "still fill 'memory'). No prose outside the JSON.";
+      '{"relevant": boolean, "question": string, "choices": array, "correct": string, "answer": string, "note": string, "memory": string}. ' +
+      "When relevant is false, the text fields are empty and 'choices' is [] " +
+      "(you may still fill 'memory'). No prose outside the JSON.";
+
+    // Class reference notes (the "brain"), if any — trusted knowledge to answer
+    // accurately. Kept separate from the on-screen rule.
+    const brain = getBrainText && getBrainText();
+    const fullSystem = brain && brain.trim()
+      ? system + "\n\nCLASS REFERENCE NOTES (trusted; use these to answer " +
+        "accurately when relevant):\n" + brain.trim()
+      : system;
 
     const content = [
       { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } },
@@ -137,22 +154,29 @@ function createWatcher(opts = {}) {
 
     const resp = await client.messages.create({
       model,
-      max_tokens: 600,
+      max_tokens: 700,
       output_config: { effort }, // low by default; raise via SCREEN_EFFORT for harder work
-      system,
+      system: fullSystem,
       messages: [{ role: "user", content }],
     });
 
     const text = resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     // Defensive parse — pull the first {...} even if the model adds stray text.
     const m = text.match(/\{[\s\S]*\}/);
-    const empty = { relevant: false, question: "", answer: "", note: "", memory: "" };
+    const empty = { relevant: false, question: "", choices: [], correct: "", answer: "", note: "", memory: "" };
     if (!m) return empty;
     try {
       const obj = JSON.parse(m[0]);
+      // Normalize choices to [{label, text}] and drop anything malformed.
+      let choices = Array.isArray(obj.choices) ? obj.choices : [];
+      choices = choices
+        .map((c) => ({ label: String(c && c.label || "").trim(), text: String(c && c.text || "").trim() }))
+        .filter((c) => c.label && c.text);
       return {
         relevant: !!obj.relevant,
         question: String(obj.question || ""),
+        choices,
+        correct: String(obj.correct || "").trim(),
         answer: String(obj.answer || ""),
         note: String(obj.note || ""),
         memory: String(obj.memory || ""),
@@ -177,7 +201,7 @@ function createWatcher(opts = {}) {
     state.lastAt = Date.now();
     state.lastHash = fp;
     try {
-      const { relevant, question, answer, note, memory } = await analyze(frame);
+      const { relevant, question, choices, correct, answer, note, memory } = await analyze(frame);
 
       // Grow the ephemeral session memory from what was just seen.
       if (memory && memory.trim()) {
@@ -188,28 +212,37 @@ function createWatcher(opts = {}) {
         }
       }
 
-      const combined = (answer + " " + note).trim();
-      // De-dup on the QUESTION when answering (stable across scrolling/re-reads);
-      // otherwise de-dup on the note content.
-      const dedupKey = question && question.trim() ? "q:" + question.trim() : combined;
-      if (relevant && combined && !isDuplicate(dedupKey)) {
+      const isMcq = choices.length >= 2 && correct;
+      const combined = (answer + " " + note + " " + question).trim();
+      // De-dup on the QUESTION when it's a question; otherwise on note content.
+      const dedupKey = question && question.trim() ? "q:" + sig(question) : combined;
+      const hasContent = isMcq || (answer + note).trim();
+      if (relevant && hasContent && !isDuplicate(dedupKey)) {
         remember(dedupKey);
-        const payload = {
-          type: "note",
-          answer: answer.trim(),
-          text: note.trim(),
-          at: Date.now(),
-        };
+        let payload;
+        if (isMcq) {
+          payload = {
+            type: "mcq",
+            question: question.trim(),
+            choices,            // [{label, text}]
+            correct,            // hidden on the page until the user picks
+            explanation: note.trim(),
+            revealed: !!answer.trim(), // true if the user asked to be shown the answer
+            at: Date.now(),
+          };
+        } else {
+          payload = { type: "note", answer: answer.trim(), text: note.trim(), at: Date.now() };
+        }
         if (broadcast) broadcast(payload);
         if (pushover) {
-          const pushText = answer.trim()
-            ? `Answer: ${answer.trim()}\n${note.trim()}`
-            : note.trim();
+          const pushText = isMcq
+            ? (answer.trim() ? `Answer: ${correct}\n${note.trim()}` : `Question posted: ${question.trim()}`)
+            : (answer.trim() ? `Answer: ${answer.trim()}\n${note.trim()}` : note.trim());
           pushover.send("Anna saw something", pushText).catch((e) =>
             console.error("[screenwatch] pushover failed:", e.message)
           );
         }
-        console.log("[screenwatch] note:", combined);
+        console.log("[screenwatch]", isMcq ? "mcq:" : "note:", (question || combined).slice(0, 80));
       }
     } catch (err) {
       console.error("[screenwatch] analyze failed:", err.message);

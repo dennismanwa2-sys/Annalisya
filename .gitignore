@@ -2,6 +2,10 @@
 .env
 google-token.json
 
+# Private study notes for the screen "brain" — keep local, keep the README
+brain/*
+!brain/README.md
+
 # Dependencies — huge, and reinstallable from package.json
 node_modules/
 
