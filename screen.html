@@ -48,6 +48,11 @@
   }
   #toggle:checked::after { left: 20px; }
   #toggleLabel { font-size: 13px; }
+  #clearBtn {
+    margin-left: auto; padding: 5px 12px; border-radius: 7px; border: 1px solid #333;
+    background: #15151c; color: #c7c7d2; font-size: 12px; cursor: pointer;
+  }
+  #clearBtn:hover { background: #1d1d26; }
   #notes { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .note {
     background: #15151c; border: 1px solid #262630; border-radius: 8px; padding: 10px 12px;
@@ -95,6 +100,7 @@
         <div class="row">
           <input type="checkbox" id="toggle" />
           <span id="toggleLabel">Auto-notes off</span>
+          <button id="clearBtn" type="button" title="Forget this session's memory and clear notes">Clear</button>
         </div>
       </div>
       <div id="notes"><div class="empty">Notes will appear here as Anna reads your screen.</div></div>
@@ -127,6 +133,11 @@
   const instruction = document.getElementById("instruction");
   const toggle = document.getElementById("toggle");
   const toggleLabel = document.getElementById("toggleLabel");
+  const clearBtn = document.getElementById("clearBtn");
+
+  function clearNotesPanel() {
+    notes.innerHTML = '<div class="empty">Notes will appear here as Anna reads your screen.</div>';
+  }
 
   function addNote(text, at, answer) {
     const empty = notes.querySelector(".empty");
@@ -181,6 +192,7 @@
       if (typeof ev.data === "string") {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
         if (msg.type === "note") addNote(msg.text, msg.at, msg.answer);
+        else if (msg.type === "session-cleared") clearNotesPanel();
         else if (msg.type === "watch-status") {
           toggle.checked = !!msg.enabled;
           toggleLabel.textContent = msg.enabled ? "Auto-notes ON" : "Auto-notes off";
@@ -232,6 +244,13 @@
   toggle.addEventListener("change", () => {
     toggleLabel.textContent = toggle.checked ? "Auto-notes ON" : "Auto-notes off";
     sendWatch();
+  });
+
+  clearBtn.addEventListener("click", () => {
+    clearNotesPanel();
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "clear-session" }));
+    }
   });
   // Debounce instruction edits so we only resend when you pause typing.
   let instrTimer = null;

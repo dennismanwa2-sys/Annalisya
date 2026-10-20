@@ -17,6 +17,7 @@ function createWatcher(opts = {}) {
     apiKey = process.env.ANTHROPIC_API_KEY,
     model = process.env.SCREEN_MODEL || "claude-opus-5-5",
     intervalMs = Number(process.env.SCREEN_WATCH_INTERVAL_MS) || 10000,
+    effort = process.env.SCREEN_EFFORT || "low", // low|medium|high — higher = smarter, pricier
     getLatestFrame,          // () => Buffer|null   (from attachScreenShare)
     broadcast,               // (obj) => void       (pushes notes to the page)
     pushover,                // optional { send(title, message) }
@@ -38,8 +39,13 @@ function createWatcher(opts = {}) {
     lastHash: null,       // frame fingerprint last analyzed
     lastAt: 0,            // when we last analyzed (ms)
     busy: false,          // a vision call is in flight
-    recentNotes: [],      // for de-duplication
+    recentNotes: [],      // for de-duplication (signatures of what we posted)
+    memory: [],           // ephemeral session memory: things seen recently
+                          // (graphs, tables, data) that help answer later parts.
+                          // Lives only in RAM; cleared on disable/restart/Clear.
   };
+
+  const MEMORY_MAX = 12; // keep the last N observations only
 
   function fingerprint(buf) {
     // Cheap change detector: length + a few sampled bytes.
@@ -99,42 +105,60 @@ function createWatcher(opts = {}) {
       "- If the instruction asks you to answer a question that is on screen, " +
       "put the correct choice/answer in the 'answer' field (short: e.g. 'B' or " +
       "'B — Mitochondria'), and put a brief explanation of WHY it is correct in " +
-      "'note'. If you are not answering a question, leave 'answer' as an empty " +
-      "string and put what was asked in 'note'.\n" +
-      'FORMAT: Respond with ONLY a JSON object: {"relevant": boolean, "answer": string, "note": string}. ' +
-      "When relevant is false, both 'answer' and 'note' are empty strings. " +
-      "No prose outside the JSON.";
+      "'note'. Put a short identifier of the question itself (the stem, trimmed) " +
+      "in the 'question' field so the same question is not answered twice. " +
+      "If you are not answering a question, leave 'answer' and 'question' empty " +
+      "and put what was asked in 'note'.\n" +
+      "SESSION MEMORY (for multi-part questions):\n" +
+      "- You may be shown 'Earlier this session' context below — things seen a " +
+      "moment ago (a graph, a table, data) that are no longer on screen. You MAY " +
+      "use that context to answer a question whose figure has scrolled off. " +
+      "- In the 'memory' field, put a concise factual record of anything on " +
+      "screen NOW that might be needed to answer a later part (describe a graph's " +
+      "axes/trend/key values, a table's figures, given constants). Leave it empty " +
+      "if there is nothing worth remembering. This is for your own later use, not " +
+      "shown to the user.\n" +
+      'FORMAT: Respond with ONLY a JSON object: ' +
+      '{"relevant": boolean, "question": string, "answer": string, "note": string, "memory": string}. ' +
+      "When relevant is false, 'question'/'answer'/'note' are empty (but you may " +
+      "still fill 'memory'). No prose outside the JSON.";
 
-    const b64 = jpeg.toString("base64");
+    const content = [
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } },
+    ];
+    if (state.memory.length) {
+      content.push({
+        type: "text",
+        text: "Earlier this session (context, not currently on screen):\n- " +
+          state.memory.join("\n- "),
+      });
+    }
+    content.push({ type: "text", text: "Standing instruction:\n" + state.instruction });
+
     const resp = await client.messages.create({
       model,
-      max_tokens: 500,
-      output_config: { effort: "low" }, // fast + cheap; this is screen-reading
+      max_tokens: 600,
+      output_config: { effort }, // low by default; raise via SCREEN_EFFORT for harder work
       system,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: b64 } },
-            { type: "text", text: "Standing instruction:\n" + state.instruction },
-          ],
-        },
-      ],
+      messages: [{ role: "user", content }],
     });
 
     const text = resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     // Defensive parse — pull the first {...} even if the model adds stray text.
     const m = text.match(/\{[\s\S]*\}/);
-    if (!m) return { relevant: false, answer: "", note: "" };
+    const empty = { relevant: false, question: "", answer: "", note: "", memory: "" };
+    if (!m) return empty;
     try {
       const obj = JSON.parse(m[0]);
       return {
         relevant: !!obj.relevant,
+        question: String(obj.question || ""),
         answer: String(obj.answer || ""),
         note: String(obj.note || ""),
+        memory: String(obj.memory || ""),
       };
     } catch {
-      return { relevant: false, answer: "", note: "" };
+      return empty;
     }
   }
 
@@ -153,10 +177,23 @@ function createWatcher(opts = {}) {
     state.lastAt = Date.now();
     state.lastHash = fp;
     try {
-      const { relevant, answer, note } = await analyze(frame);
+      const { relevant, question, answer, note, memory } = await analyze(frame);
+
+      // Grow the ephemeral session memory from what was just seen.
+      if (memory && memory.trim()) {
+        const mem = memory.trim();
+        if (!state.memory.some((x) => sig(x) === sig(mem))) {
+          state.memory.push(mem);
+          if (state.memory.length > MEMORY_MAX) state.memory.shift();
+        }
+      }
+
       const combined = (answer + " " + note).trim();
-      if (relevant && combined && !isDuplicate(combined)) {
-        remember(combined);
+      // De-dup on the QUESTION when answering (stable across scrolling/re-reads);
+      // otherwise de-dup on the note content.
+      const dedupKey = question && question.trim() ? "q:" + question.trim() : combined;
+      if (relevant && combined && !isDuplicate(dedupKey)) {
+        remember(dedupKey);
         const payload = {
           type: "note",
           answer: answer.trim(),
@@ -186,12 +223,23 @@ function createWatcher(opts = {}) {
   const timer = setInterval(tick, 1500);
   if (timer.unref) timer.unref();
 
+  // Wipe the ephemeral session memory and de-dup history — "done with this
+  // session". Memory is RAM-only, so it also clears on restart automatically.
+  function clearSession(broadcastJSON) {
+    state.memory = [];
+    state.recentNotes = [];
+    if (broadcastJSON) broadcastJSON({ type: "session-cleared" });
+  }
+
   // Called when the page toggles the feature or edits the instruction.
   function configure({ enabled, instruction }, broadcastJSON) {
+    const wasEnabled = state.enabled;
     if (typeof enabled === "boolean") state.enabled = enabled;
     if (typeof instruction === "string") state.instruction = instruction;
     // Reset so a freshly-enabled watcher looks right away.
     if (state.enabled) { state.lastHash = null; state.lastAt = 0; }
+    // Turning auto-notes OFF ends the session: forget what was seen.
+    if (wasEnabled && !state.enabled) state.memory = [];
     const status = {
       type: "watch-status",
       enabled: state.enabled,
@@ -202,7 +250,7 @@ function createWatcher(opts = {}) {
     return status;
   }
 
-  return { configure, state };
+  return { configure, clearSession, state };
 }
 
 module.exports = { createWatcher };

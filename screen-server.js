@@ -54,6 +54,8 @@ share = attachScreenShare(server, {
         { enabled: msg.enabled, instruction: msg.instruction },
         broadcastJSON
       );
+    } else if (msg && msg.type === "clear-session") {
+      watcher.clearSession(broadcastJSON);
     }
   },
 });
