@@ -14,6 +14,8 @@ require("dotenv").config();
 const express = require("express");
 const http = require("http");
 const { attachScreenShare } = require("./screenshare");
+const { createWatcher } = require("./screenwatch");
+const { createPushover } = require("./pushover");
 
 const PASSWORD = process.env.APP_PASSWORD;
 if (!PASSWORD) {
@@ -32,11 +34,34 @@ app.get("/screen", (_req, res) => res.sendFile(__dirname + "/screen.html"));
 
 const PORT = process.env.SCREEN_PORT || process.env.PORT || 3000;
 const server = http.createServer(app);
-attachScreenShare(server, { password: PASSWORD });
+
+// Live screen stream. We hold the handle so the note-taking watcher can read
+// frames and push notes back to the page.
+let share;
+const pushover = createPushover();
+const watcher = createWatcher({
+  getLatestFrame: () => share && share.getLatestFrame(),
+  broadcast: (obj) => share && share.broadcastJSON(obj),
+  pushover,
+});
+
+share = attachScreenShare(server, {
+  password: PASSWORD,
+  // Control messages from the /screen page (toggle auto-notes, edit instruction).
+  onMessage: (msg, broadcastJSON) => {
+    if (msg && msg.type === "watch") {
+      watcher.configure(
+        { enabled: msg.enabled, instruction: msg.instruction },
+        broadcastJSON
+      );
+    }
+  },
+});
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`\n  Screen server running.`);
   console.log(`  On this computer:   http://localhost:${PORT}/screen`);
   console.log(`  From other devices: http://<this-computer-ip>:${PORT}/screen`);
-  console.log(`  (over Tailscale, use this machine's 100.x.y.z address)\n`);
+  console.log(`  (over Tailscale, use this machine's 100.x.y.z address)`);
+  console.log(`  Model for auto-notes: ${process.env.SCREEN_MODEL || "claude-opus-5-5"}\n`);
 });

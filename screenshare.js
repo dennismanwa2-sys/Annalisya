@@ -99,6 +99,16 @@ function attachScreenShare(server, opts = {}) {
   // the same as one. The loop only runs while someone is watching.
   let looping = false;
   let lastHash = null;
+  let latestFrame = null; // most recent JPEG buffer, for the note-taking watcher
+
+  // Send a JSON control/notes message to every connected viewer. Frames go as
+  // binary; these go as text, so the page can tell them apart.
+  function broadcastJSON(obj) {
+    const text = JSON.stringify(obj);
+    for (const ws of wss.clients) {
+      if (ws.readyState === ws.OPEN) ws.send(text);
+    }
+  }
 
   function anyViewerReady() {
     for (const ws of wss.clients) {
@@ -134,6 +144,7 @@ function attachScreenShare(server, opts = {}) {
       // Skip identical frames (cheap length+sample hash) — a still desktop
       // sends almost nothing.
       const hash = frame.jpeg.length + ":" + frame.jpeg[(frame.jpeg.length / 2) | 0];
+      latestFrame = frame.jpeg; // keep newest frame available to the watcher
       if (hash !== lastHash) {
         lastHash = hash;
         for (const ws of wss.clients) {
@@ -152,11 +163,26 @@ function attachScreenShare(server, opts = {}) {
   wss.on("connection", (ws) => {
     console.log("[screenshare] viewer connected");
     if (!looping) loop();
+    // Incoming text messages are control messages from the page (e.g. toggling
+    // auto-notes). Binary is never expected from the viewer in view-only mode.
+    ws.on("message", (data, isBinary) => {
+      if (isBinary || !opts.onMessage) return;
+      let msg;
+      try { msg = JSON.parse(data.toString()); } catch { return; }
+      try { opts.onMessage(msg, broadcastJSON); } catch (e) {
+        console.error("[screenshare] onMessage error:", e.message);
+      }
+    });
     ws.on("close", () => console.log("[screenshare] viewer disconnected"));
     ws.on("error", () => {});
   });
 
-  return wss;
+  return {
+    wss,
+    broadcastJSON,
+    getLatestFrame: () => latestFrame,
+    hasViewers: () => wss.clients.size > 0,
+  };
 }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }

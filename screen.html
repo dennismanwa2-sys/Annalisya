@@ -20,8 +20,45 @@
   header .stats { margin-left: auto; color: #8a8a99; font-variant-numeric: tabular-nums; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; display: inline-block; }
   .dot.live { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+  #main { flex: 1; display: flex; min-height: 0; }
   #stage { flex: 1; display: grid; place-items: center; overflow: hidden; background: #000; }
   #screen { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; }
+
+  /* Notes side panel */
+  #panel {
+    width: 320px; max-width: 42vw; display: flex; flex-direction: column;
+    background: #0f0f15; border-left: 1px solid #262630;
+  }
+  #panel .box { padding: 12px; border-bottom: 1px solid #262630; }
+  #panel label { font-size: 12px; color: #8a8a99; display: block; margin-bottom: 6px; }
+  #instruction {
+    width: 100%; min-height: 64px; resize: vertical; padding: 8px 10px;
+    border-radius: 8px; border: 1px solid #333; background: #0b0b0f; color: #e7e7ea;
+    font: inherit;
+  }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  #toggle {
+    appearance: none; width: 42px; height: 24px; border-radius: 999px; background: #333;
+    position: relative; cursor: pointer; transition: background .15s; flex: none;
+  }
+  #toggle:checked { background: #3ddc84; }
+  #toggle::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+    border-radius: 50%; background: #fff; transition: left .15s;
+  }
+  #toggle:checked::after { left: 20px; }
+  #toggleLabel { font-size: 13px; }
+  #notes { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .note {
+    background: #15151c; border: 1px solid #262630; border-radius: 8px; padding: 10px 12px;
+    font-size: 13px; white-space: pre-wrap; word-break: break-word;
+  }
+  .note .t { color: #6a6a78; font-size: 11px; margin-bottom: 4px; }
+  #notes .empty { color: #6a6a78; font-size: 13px; text-align: center; margin-top: 20px; }
+  @media (max-width: 640px) {
+    #main { flex-direction: column; }
+    #panel { width: auto; max-width: none; border-left: 0; border-top: 1px solid #262630; max-height: 45vh; }
+  }
   #gate {
     position: fixed; inset: 0; display: grid; place-items: center;
     background: #0b0b0f; z-index: 10;
@@ -48,7 +85,20 @@
     <h1>Anna · Screen</h1>
     <span class="stats" id="stats">—</span>
   </header>
-  <div id="stage"><img id="screen" alt="" /></div>
+  <div id="main">
+    <div id="stage"><img id="screen" alt="" /></div>
+    <div id="panel">
+      <div class="box">
+        <label for="instruction">What should Anna watch for &amp; write down?</label>
+        <textarea id="instruction" placeholder="e.g. When I'm reading email, note any important dates or deadlines. If a practice question is on screen, write the question and the answer."></textarea>
+        <div class="row">
+          <input type="checkbox" id="toggle" />
+          <span id="toggleLabel">Auto-notes off</span>
+        </div>
+      </div>
+      <div id="notes"><div class="empty">Notes will appear here as Anna reads your screen.</div></div>
+    </div>
+  </div>
 
   <div id="gate">
     <form id="gateForm">
@@ -70,18 +120,67 @@
 
   let url = null;              // last object URL, revoked each frame to free memory
   let frames = 0, bytes = 0, lastTick = Date.now();
+  let socket = null;
+
+  const notes = document.getElementById("notes");
+  const instruction = document.getElementById("instruction");
+  const toggle = document.getElementById("toggle");
+  const toggleLabel = document.getElementById("toggleLabel");
+
+  function addNote(text, at) {
+    const empty = notes.querySelector(".empty");
+    if (empty) empty.remove();
+    const el = document.createElement("div");
+    el.className = "note";
+    const t = document.createElement("div");
+    t.className = "t";
+    t.textContent = new Date(at || Date.now()).toLocaleTimeString();
+    const body = document.createElement("div");
+    body.textContent = text;
+    el.appendChild(t); el.appendChild(body);
+    notes.prepend(el);
+  }
+
+  function sendWatch() {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({
+      type: "watch",
+      enabled: toggle.checked,
+      instruction: instruction.value,
+    }));
+  }
 
   function connect(password) {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/ws/screen?password=${encodeURIComponent(password)}`);
     ws.binaryType = "arraybuffer";
+    socket = ws;
 
     ws.onopen = () => {
       gate.style.display = "none";
       dot.classList.add("live");
       try { localStorage.setItem("anna_screen_pw", password); } catch {}
+      try {
+        const savedInstr = localStorage.getItem("anna_screen_instruction");
+        if (savedInstr && !instruction.value) instruction.value = savedInstr;
+      } catch {}
+      if (toggle.checked) sendWatch(); // resume auto-notes after a reconnect
     };
     ws.onmessage = (ev) => {
+      // Text frames are JSON control/notes messages; binary is a screen frame.
+      if (typeof ev.data === "string") {
+        let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type === "note") addNote(msg.text, msg.at);
+        else if (msg.type === "watch-status") {
+          toggle.checked = !!msg.enabled;
+          toggleLabel.textContent = msg.enabled ? "Auto-notes ON" : "Auto-notes off";
+          if (!msg.ready) {
+            toggle.checked = false;
+            toggleLabel.textContent = "Auto-notes unavailable (no API key)";
+          }
+        }
+        return;
+      }
       const blob = new Blob([ev.data], { type: "image/jpeg" });
       const next = URL.createObjectURL(blob);
       // Revoke the previous frame's URL only once the new one is painted.
@@ -118,6 +217,19 @@
     err.textContent = "";
     const pw = document.getElementById("pw").value;
     if (pw) connect(pw);
+  });
+
+  toggle.addEventListener("change", () => {
+    toggleLabel.textContent = toggle.checked ? "Auto-notes ON" : "Auto-notes off";
+    sendWatch();
+  });
+  // Debounce instruction edits so we only resend when you pause typing.
+  let instrTimer = null;
+  instruction.addEventListener("input", () => {
+    try { localStorage.setItem("anna_screen_instruction", instruction.value); } catch {}
+    if (!toggle.checked) return;
+    clearTimeout(instrTimer);
+    instrTimer = setTimeout(sendWatch, 600);
   });
 
   // Offer the remembered password but still require a click (so a borrowed
