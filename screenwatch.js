@@ -48,16 +48,28 @@ function createWatcher(opts = {}) {
     return `${n}:${buf[(n / 4) | 0]}:${buf[(n / 2) | 0]}:${buf[(3 * n / 4) | 0]}`;
   }
 
+  // Normalize to a signature: lowercase, strip everything but letters/digits.
+  // "Deadline: Oct 25" and "deadline oct 25" collapse to the same signature.
+  function sig(s) {
+    return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  }
+
   function isDuplicate(note) {
-    const norm = note.trim().toLowerCase();
-    return state.recentNotes.some(
-      (r) => r === norm || r.includes(norm) || norm.includes(r)
-    );
+    const s = sig(note);
+    if (!s) return true;
+    return state.recentNotes.some((r) => {
+      if (r === s) return true;
+      // Containment only counts when the shorter one is substantial, so a
+      // short note doesn't wrongly swallow every longer note that contains it.
+      const shorter = s.length <= r.length ? s : r;
+      const longer = s.length <= r.length ? r : s;
+      return shorter.length >= 12 && longer.includes(shorter);
+    });
   }
 
   function remember(note) {
-    state.recentNotes.push(note.trim().toLowerCase());
-    if (state.recentNotes.length > 15) state.recentNotes.shift();
+    state.recentNotes.push(sig(note));
+    if (state.recentNotes.length > 300) state.recentNotes.shift();
   }
 
   // Ask Claude to read the frame against the standing instruction and return
@@ -82,11 +94,15 @@ function createWatcher(opts = {}) {
       "- The 'note' must contain ONLY what the instruction told you to write — " +
       "nothing more. No preamble, no 'I see...', no description of the app or " +
       "context, no commentary, no extra observations. If the instruction says " +
-      "'note the important dates', the note is just the dates. If it says " +
-      "'write the question and the answer', the note is just those two things.\n" +
-      'FORMAT: Respond with ONLY a JSON object: {"relevant": boolean, "note": string}. ' +
-      "When relevant is true, 'note' is exactly and only what the instruction " +
-      "asked you to write down. When false, 'note' is an empty string. " +
+      "'note the important dates', the note is just the dates.\n" +
+      "ANSWERING QUESTIONS:\n" +
+      "- If the instruction asks you to answer a question that is on screen, " +
+      "put the correct choice/answer in the 'answer' field (short: e.g. 'B' or " +
+      "'B — Mitochondria'), and put a brief explanation of WHY it is correct in " +
+      "'note'. If you are not answering a question, leave 'answer' as an empty " +
+      "string and put what was asked in 'note'.\n" +
+      'FORMAT: Respond with ONLY a JSON object: {"relevant": boolean, "answer": string, "note": string}. ' +
+      "When relevant is false, both 'answer' and 'note' are empty strings. " +
       "No prose outside the JSON.";
 
     const b64 = jpeg.toString("base64");
@@ -109,12 +125,16 @@ function createWatcher(opts = {}) {
     const text = resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     // Defensive parse — pull the first {...} even if the model adds stray text.
     const m = text.match(/\{[\s\S]*\}/);
-    if (!m) return { relevant: false, note: "" };
+    if (!m) return { relevant: false, answer: "", note: "" };
     try {
       const obj = JSON.parse(m[0]);
-      return { relevant: !!obj.relevant, note: String(obj.note || "") };
+      return {
+        relevant: !!obj.relevant,
+        answer: String(obj.answer || ""),
+        note: String(obj.note || ""),
+      };
     } catch {
-      return { relevant: false, note: "" };
+      return { relevant: false, answer: "", note: "" };
     }
   }
 
@@ -133,17 +153,26 @@ function createWatcher(opts = {}) {
     state.lastAt = Date.now();
     state.lastHash = fp;
     try {
-      const { relevant, note } = await analyze(frame);
-      if (relevant && note.trim() && !isDuplicate(note)) {
-        remember(note);
-        const payload = { type: "note", text: note.trim(), at: Date.now() };
+      const { relevant, answer, note } = await analyze(frame);
+      const combined = (answer + " " + note).trim();
+      if (relevant && combined && !isDuplicate(combined)) {
+        remember(combined);
+        const payload = {
+          type: "note",
+          answer: answer.trim(),
+          text: note.trim(),
+          at: Date.now(),
+        };
         if (broadcast) broadcast(payload);
         if (pushover) {
-          pushover.send("Anna saw something", note.trim()).catch((e) =>
+          const pushText = answer.trim()
+            ? `Answer: ${answer.trim()}\n${note.trim()}`
+            : note.trim();
+          pushover.send("Anna saw something", pushText).catch((e) =>
             console.error("[screenwatch] pushover failed:", e.message)
           );
         }
-        console.log("[screenwatch] note:", note.trim());
+        console.log("[screenwatch] note:", combined);
       }
     } catch (err) {
       console.error("[screenwatch] analyze failed:", err.message);

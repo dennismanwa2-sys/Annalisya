@@ -54,6 +54,7 @@
     font-size: 13px; white-space: pre-wrap; word-break: break-word;
   }
   .note .t { color: #6a6a78; font-size: 11px; margin-bottom: 4px; }
+  .note .answer { color: #3ddc84; font-weight: 700; margin-bottom: 4px; }
   #notes .empty { color: #6a6a78; font-size: 13px; text-align: center; margin-top: 20px; }
   @media (max-width: 640px) {
     #main { flex-direction: column; }
@@ -127,7 +128,7 @@
   const toggle = document.getElementById("toggle");
   const toggleLabel = document.getElementById("toggleLabel");
 
-  function addNote(text, at) {
+  function addNote(text, at, answer) {
     const empty = notes.querySelector(".empty");
     if (empty) empty.remove();
     const el = document.createElement("div");
@@ -135,9 +136,18 @@
     const t = document.createElement("div");
     t.className = "t";
     t.textContent = new Date(at || Date.now()).toLocaleTimeString();
-    const body = document.createElement("div");
-    body.textContent = text;
-    el.appendChild(t); el.appendChild(body);
+    el.appendChild(t);
+    if (answer) {
+      const a = document.createElement("div");
+      a.className = "answer";
+      a.textContent = answer;
+      el.appendChild(a);
+    }
+    if (text) {
+      const body = document.createElement("div");
+      body.textContent = text;
+      el.appendChild(body);
+    }
     notes.prepend(el);
   }
 
@@ -170,7 +180,7 @@
       // Text frames are JSON control/notes messages; binary is a screen frame.
       if (typeof ev.data === "string") {
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === "note") addNote(msg.text, msg.at);
+        if (msg.type === "note") addNote(msg.text, msg.at, msg.answer);
         else if (msg.type === "watch-status") {
           toggle.checked = !!msg.enabled;
           toggleLabel.textContent = msg.enabled ? "Auto-notes ON" : "Auto-notes off";
