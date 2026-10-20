@@ -65,13 +65,23 @@ function createWatcher(opts = {}) {
   async function analyze(jpeg) {
     const system =
       "You watch a user's computer screen and take notes for them. " +
-      "You are given one screenshot and a standing instruction describing what " +
-      "to look for and what to write down. Only act on what is actually visible " +
-      "in THIS screenshot. If nothing on screen matches the instruction, say so. " +
-      'Respond with ONLY a JSON object: {"relevant": boolean, "note": string}. ' +
+      "You are given ONE screenshot and a standing instruction describing what " +
+      "to look for and what to write down.\n" +
+      "RULES ABOUT WHAT YOU SEE:\n" +
+      "- Only ever describe or quote things that are ACTUALLY visible in THIS " +
+      "screenshot. Never invent, assume, or carry over screen contents you " +
+      "cannot currently see. If it's not on screen, it did not happen.\n" +
+      "- If nothing on screen matches the instruction right now, return not " +
+      "relevant — do not force a note.\n" +
+      "USING YOUR KNOWLEDGE:\n" +
+      "- You MAY use your own knowledge to do what the instruction asks ABOUT " +
+      "what is on screen — e.g. answer a question that is visible, or explain " +
+      "something shown. The thing you act on must be on screen; the answer may " +
+      "come from your knowledge. Keep answers accurate; if unsure, say so.\n" +
+      'FORMAT: Respond with ONLY a JSON object: {"relevant": boolean, "note": string}. ' +
       "When relevant is true, 'note' is the concise thing to write down " +
-      "(the extracted dates, the question and its answer, etc.). When false, " +
-      "'note' is an empty string. No prose outside the JSON.";
+      "(the dates you see, the on-screen question plus your answer, etc.). " +
+      "When false, 'note' is an empty string. No prose outside the JSON.";
 
     const b64 = jpeg.toString("base64");
     const resp = await client.messages.create({
