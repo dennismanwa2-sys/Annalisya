@@ -78,10 +78,16 @@ function createWatcher(opts = {}) {
       "what is on screen — e.g. answer a question that is visible, or explain " +
       "something shown. The thing you act on must be on screen; the answer may " +
       "come from your knowledge. Keep answers accurate; if unsure, say so.\n" +
+      "WRITE ONLY WHAT WAS ASKED:\n" +
+      "- The 'note' must contain ONLY what the instruction told you to write — " +
+      "nothing more. No preamble, no 'I see...', no description of the app or " +
+      "context, no commentary, no extra observations. If the instruction says " +
+      "'note the important dates', the note is just the dates. If it says " +
+      "'write the question and the answer', the note is just those two things.\n" +
       'FORMAT: Respond with ONLY a JSON object: {"relevant": boolean, "note": string}. ' +
-      "When relevant is true, 'note' is the concise thing to write down " +
-      "(the dates you see, the on-screen question plus your answer, etc.). " +
-      "When false, 'note' is an empty string. No prose outside the JSON.";
+      "When relevant is true, 'note' is exactly and only what the instruction " +
+      "asked you to write down. When false, 'note' is an empty string. " +
+      "No prose outside the JSON.";
 
     const b64 = jpeg.toString("base64");
     const resp = await client.messages.create({
