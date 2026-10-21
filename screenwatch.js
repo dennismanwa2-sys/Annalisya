@@ -190,6 +190,77 @@ function createWatcher(opts = {}) {
     }
   }
 
+  // Stage 2 — validity check. A multiple-choice item is only safe to render
+  // (so clicking a choice works) when it has a question, at least two choices
+  // with unique labels, and a correct label that is actually one of them.
+  function validateMcq(q) {
+    if (!q || !q.question || !q.question.trim()) return { ok: false, reason: "no question" };
+    const choices = Array.isArray(q.choices) ? q.choices : [];
+    if (choices.length < 2) return { ok: false, reason: "fewer than 2 choices" };
+    const labels = choices.map((c) => String(c.label || "").trim().toUpperCase());
+    if (labels.some((l) => !l)) return { ok: false, reason: "a choice has no label" };
+    if (new Set(labels).size !== labels.length) return { ok: false, reason: "duplicate labels" };
+    const correct = String(q.correct || "").trim().toUpperCase();
+    if (!labels.includes(correct)) return { ok: false, reason: "correct not among choices" };
+    return { ok: true };
+  }
+
+  // Stage 2 — a focused re-read used when the first pass gives an incomplete
+  // or malformed question. It transcribes the question + every choice exactly,
+  // then solves it using the brain. Returns a clean MCQ object.
+  async function verifyMcq(jpeg) {
+    const system =
+      "You are shown a screenshot containing a multiple-choice question. Do two " +
+      "jobs carefully:\n" +
+      "1) TRANSCRIBE: copy the full question stem and EVERY answer choice exactly " +
+      "as written, each with its letter/label (A, B, C, ...). Do not skip, " +
+      "merge, summarize, or invent choices. Use only what is visible on screen " +
+      "(plus the 'Earlier this session' context for figures that scrolled off).\n" +
+      "2) SOLVE: determine the single correct choice and give a brief reason.\n" +
+      'Respond with ONLY JSON: {"question": string, "choices": ' +
+      '[{"label": string, "text": string}], "correct": string, "explanation": string}. ' +
+      "If no clear multiple-choice question is fully visible, return " +
+      '{"question":"","choices":[],"correct":"","explanation":""}. No prose outside JSON.';
+    const brain = getBrainText && getBrainText();
+    const full = brain && brain.trim()
+      ? system + "\n\nCLASS REFERENCE NOTES (trusted; use to solve):\n" + brain.trim()
+      : system;
+    const content = [
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } },
+    ];
+    if (state.memory.length) {
+      content.push({ type: "text", text: "Earlier this session:\n- " + state.memory.join("\n- ") });
+    }
+    content.push({ type: "text", text: "Transcribe and solve the multiple-choice question on screen." });
+
+    const resp = await client.messages.create({
+      model,
+      max_tokens: 1400,
+      output_config: { effort },
+      system: full,
+      messages: [{ role: "user", content }],
+    });
+    const text = resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    if (process.env.SCREEN_DEBUG) console.log("[debug] verify raw:\n" + text.slice(0, 1200) + "\n");
+    const m = text.match(/\{[\s\S]*\}/);
+    if (!m) return { question: "", choices: [], correct: "", explanation: "" };
+    try {
+      const o = JSON.parse(m[0]);
+      let choices = Array.isArray(o.choices) ? o.choices : [];
+      choices = choices
+        .map((c) => ({ label: String(c && c.label || "").trim(), text: String(c && c.text || "").trim() }))
+        .filter((c) => c.label && c.text);
+      return {
+        question: String(o.question || ""),
+        choices,
+        correct: String(o.correct || "").trim(),
+        explanation: String(o.explanation || ""),
+      };
+    } catch {
+      return { question: "", choices: [], correct: "", explanation: "" };
+    }
+  }
+
   async function tick() {
     if (!state.enabled || !client || state.busy) return;
     if (!state.instruction.trim()) return;
@@ -216,15 +287,35 @@ function createWatcher(opts = {}) {
         }
       }
 
-      const isMcq = choices.length >= 2 && correct;
+      // Does this look like a multiple-choice question at all? (first pass had
+      // choices, or the instruction is about questions/choices/answers)
+      const looksLikeQuestion =
+        choices.length >= 1 || /question|choice|answer|multiple/i.test(state.instruction);
+
+      // Build a validated MCQ. Use the first pass if it's already well-formed
+      // (and we're not forcing a double-check); otherwise run the verify pass.
+      let mcq = null;
+      const firstMcq = { question, choices, correct };
+      const forceVerify = !!process.env.SCREEN_VERIFY;
+      if (looksLikeQuestion) {
+        if (!forceVerify && validateMcq(firstMcq).ok) {
+          mcq = { question, choices, correct, explanation: note };
+        } else {
+          const v = await verifyMcq(frame);
+          if (validateMcq(v).ok) mcq = { question: v.question, choices: v.choices, correct: v.correct, explanation: v.explanation };
+          else if (validateMcq(firstMcq).ok) mcq = { question, choices, correct, explanation: note };
+        }
+      }
+
       const combined = (answer + " " + note + " " + question).trim();
+      const qForKey = mcq ? mcq.question : question;
       // De-dup on the QUESTION when it's a question; otherwise on note content.
-      const dedupKey = question && question.trim() ? "q:" + sig(question) : combined;
-      const hasContent = isMcq || (answer + note).trim();
+      const dedupKey = qForKey && qForKey.trim() ? "q:" + sig(qForKey) : combined;
+      const hasContent = mcq || (answer + note).trim();
       if (process.env.SCREEN_DEBUG) {
         console.log("[debug] parsed:", {
           relevant, question: question.slice(0, 60), choices: choices.length,
-          correct, answerSet: !!answer.trim(), isMcq,
+          correct, answerSet: !!answer.trim(), mcqValid: !!mcq,
           willPost: !!(relevant && hasContent && !isDuplicate(dedupKey)),
           duplicate: isDuplicate(dedupKey),
         });
@@ -232,13 +323,13 @@ function createWatcher(opts = {}) {
       if (relevant && hasContent && !isDuplicate(dedupKey)) {
         remember(dedupKey);
         let payload;
-        if (isMcq) {
+        if (mcq) {
           payload = {
             type: "mcq",
-            question: question.trim(),
-            choices,            // [{label, text}]
-            correct,            // hidden on the page until the user picks
-            explanation: note.trim(),
+            question: mcq.question.trim(),
+            choices: mcq.choices,   // [{label, text}]
+            correct: mcq.correct,   // hidden on the page until the user picks
+            explanation: (mcq.explanation || "").trim(),
             revealed: !!answer.trim(), // true if the user asked to be shown the answer
             at: Date.now(),
           };
@@ -247,14 +338,14 @@ function createWatcher(opts = {}) {
         }
         if (broadcast) broadcast(payload);
         if (pushover) {
-          const pushText = isMcq
-            ? (answer.trim() ? `Answer: ${correct}\n${note.trim()}` : `Question posted: ${question.trim()}`)
+          const pushText = mcq
+            ? (answer.trim() ? `Answer: ${mcq.correct}\n${(mcq.explanation || "").trim()}` : `Question posted: ${mcq.question.trim()}`)
             : (answer.trim() ? `Answer: ${answer.trim()}\n${note.trim()}` : note.trim());
           pushover.send("Anna saw something", pushText).catch((e) =>
             console.error("[screenwatch] pushover failed:", e.message)
           );
         }
-        console.log("[screenwatch]", isMcq ? "mcq:" : "note:", (question || combined).slice(0, 80));
+        console.log("[screenwatch]", mcq ? "mcq:" : "note:", (qForKey || combined).slice(0, 80));
       }
     } catch (err) {
       console.error("[screenwatch] analyze failed:", err.message);
