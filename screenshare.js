@@ -42,7 +42,10 @@ function makeCapturer({ maxWidth = 1600, quality = 60 } = {}) {
           .toBuffer({ resolveWithObject: true });
         return { jpeg: out.data, width: out.info.width, height: out.info.height };
       }
-      const jpeg = await image.toJpeg(quality);
+      // node-screenshots' toJpeg() takes a boolean (copyOutputData), NOT a
+      // quality number — passing a number crashes the native binding. Quality
+      // control needs sharp (the branch above); here we use the default.
+      const jpeg = await image.toJpeg();
       return { jpeg, width, height };
     };
   } catch { /* fall through */ }
