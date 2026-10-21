@@ -154,13 +154,17 @@ function createWatcher(opts = {}) {
 
     const resp = await client.messages.create({
       model,
-      max_tokens: 700,
+      max_tokens: 1100, // room for a full question + all choices + explanation
       output_config: { effort }, // low by default; raise via SCREEN_EFFORT for harder work
       system: fullSystem,
       messages: [{ role: "user", content }],
     });
 
     const text = resp.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    if (process.env.SCREEN_DEBUG) {
+      console.log("\n[debug] model stop_reason:", resp.stop_reason);
+      console.log("[debug] raw model output:\n" + text.slice(0, 1200) + "\n");
+    }
     // Defensive parse — pull the first {...} even if the model adds stray text.
     const m = text.match(/\{[\s\S]*\}/);
     const empty = { relevant: false, question: "", choices: [], correct: "", answer: "", note: "", memory: "" };
@@ -217,6 +221,14 @@ function createWatcher(opts = {}) {
       // De-dup on the QUESTION when it's a question; otherwise on note content.
       const dedupKey = question && question.trim() ? "q:" + sig(question) : combined;
       const hasContent = isMcq || (answer + note).trim();
+      if (process.env.SCREEN_DEBUG) {
+        console.log("[debug] parsed:", {
+          relevant, question: question.slice(0, 60), choices: choices.length,
+          correct, answerSet: !!answer.trim(), isMcq,
+          willPost: !!(relevant && hasContent && !isDuplicate(dedupKey)),
+          duplicate: isDuplicate(dedupKey),
+        });
+      }
       if (relevant && hasContent && !isDuplicate(dedupKey)) {
         remember(dedupKey);
         let payload;

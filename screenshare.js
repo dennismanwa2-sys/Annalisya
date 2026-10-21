@@ -66,8 +66,9 @@ function attachScreenShare(server, opts = {}) {
     path = "/ws/screen",
     password = process.env.APP_PASSWORD,
     targetFps = 15,       // upper bound; real rate adapts to capture + network
-    quality = 60,         // JPEG quality 1-100
-    maxWidth = 1600,      // downscale wider frames (needs sharp installed)
+    // Higher quality = clearer text for the note-taker to read. Tune via env.
+    quality = Number(process.env.SCREEN_QUALITY) || 80, // JPEG quality 1-100
+    maxWidth = Number(process.env.SCREEN_MAXWIDTH) || 1920, // downscale wider frames (needs sharp)
   } = opts;
 
   const capture = makeCapturer({ maxWidth, quality });
