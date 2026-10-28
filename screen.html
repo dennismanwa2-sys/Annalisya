@@ -105,6 +105,10 @@
   <header>
     <span class="dot" id="dot"></span>
     <h1>Anna · Screen</h1>
+    <label id="ctrlWrap" style="display:none; align-items:center; gap:6px; margin-left:16px; font-size:13px; cursor:pointer;">
+      <input type="checkbox" id="ctrlToggle" style="cursor:pointer;" />
+      <span id="ctrlLabel">Control off</span>
+    </label>
     <span class="stats" id="stats">—</span>
   </header>
   <div id="main">
@@ -261,6 +265,7 @@
         if (savedInstr && !instruction.value) instruction.value = savedInstr;
       } catch {}
       if (toggle.checked) sendWatch(); // resume auto-notes after a reconnect
+      try { ws.send(JSON.stringify({ type: "hello" })); } catch {} // ask if control is available
     };
     ws.onmessage = (ev) => {
       // Text frames are JSON control/notes messages; binary is a screen frame.
@@ -268,6 +273,10 @@
         let msg; try { msg = JSON.parse(ev.data); } catch { return; }
         if (msg.type === "note") addNote(msg.text, msg.at, msg.answer);
         else if (msg.type === "mcq") addMcq(msg);
+        else if (msg.type === "capabilities") {
+          // Show the Control toggle only if the host has input injection ready.
+          document.getElementById("ctrlWrap").style.display = msg.control ? "flex" : "none";
+        }
         else if (msg.type === "session-cleared") clearNotesPanel();
         else if (msg.type === "watch-status") {
           toggle.checked = !!msg.enabled;
@@ -327,6 +336,74 @@
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "clear-session" }));
     }
+  });
+
+  // ---- Remote control (keyboard + mouse) -------------------------------------
+  const ctrlToggle = document.getElementById("ctrlToggle");
+  const ctrlLabel = document.getElementById("ctrlLabel");
+  let controlActive = false;
+  let lastMoveSent = 0;
+
+  function sendInput(obj) {
+    if (!controlActive || !socket || socket.readyState !== WebSocket.OPEN) return;
+    obj.type = "input";
+    socket.send(JSON.stringify(obj));
+  }
+
+  // Map a pointer position on the image to normalized 0..1 screen coordinates.
+  function norm(ev) {
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const nx = (ev.clientX - r.left) / r.width;
+    const ny = (ev.clientY - r.top) / r.height;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null; // outside the image
+    return { x: Math.max(0, Math.min(1, nx)), y: Math.max(0, Math.min(1, ny)) };
+  }
+  const BTN = { 0: "left", 1: "middle", 2: "right" };
+
+  ctrlToggle.addEventListener("change", () => {
+    controlActive = ctrlToggle.checked;
+    ctrlLabel.textContent = controlActive ? "Control ON" : "Control off";
+    img.style.cursor = controlActive ? "crosshair" : "default";
+    if (controlActive) img.focus();
+  });
+
+  img.setAttribute("tabindex", "0"); // so it can receive key focus
+
+  img.addEventListener("pointermove", (e) => {
+    const now = performance.now();
+    if (now - lastMoveSent < 30) return; // ~33/sec
+    lastMoveSent = now;
+    const p = norm(e); if (p) sendInput({ kind: "move", x: p.x, y: p.y });
+  });
+  img.addEventListener("pointerdown", (e) => {
+    if (!controlActive) return;
+    e.preventDefault(); img.focus();
+    const p = norm(e); if (p) sendInput({ kind: "down", x: p.x, y: p.y, button: BTN[e.button] || "left" });
+  });
+  img.addEventListener("pointerup", (e) => {
+    if (!controlActive) return;
+    e.preventDefault();
+    sendInput({ kind: "up", button: BTN[e.button] || "left" });
+  });
+  img.addEventListener("contextmenu", (e) => { if (controlActive) e.preventDefault(); });
+  img.addEventListener("wheel", (e) => {
+    if (!controlActive) return;
+    e.preventDefault();
+    sendInput({ kind: "scroll", dy: Math.sign(e.deltaY) * Math.min(5, Math.abs(e.deltaY) / 40 + 1) });
+  }, { passive: false });
+
+  // Keyboard: only while control is on AND the image has focus.
+  function keyTargetActive() { return controlActive && document.activeElement === img; }
+  window.addEventListener("keydown", (e) => {
+    if (!keyTargetActive()) return;
+    e.preventDefault();
+    sendInput({ kind: "keydown", code: e.code, key: e.key });
+  });
+  window.addEventListener("keyup", (e) => {
+    if (!keyTargetActive()) return;
+    e.preventDefault();
+    sendInput({ kind: "keyup", code: e.code, key: e.key });
   });
   // Debounce instruction edits so we only resend when you pause typing.
   let instrTimer = null;

@@ -17,6 +17,7 @@ const { attachScreenShare } = require("./screenshare");
 const { createWatcher } = require("./screenwatch");
 const { createPushover } = require("./pushover");
 const { createBrain } = require("./brain");
+const { createController } = require("./remotecontrol");
 
 const PASSWORD = process.env.APP_PASSWORD;
 if (!PASSWORD) {
@@ -41,6 +42,10 @@ const server = http.createServer(app);
 let share;
 const pushover = createPushover();
 const brain = createBrain();
+const controller = createController();
+// Remote control is on only when the input library is installed AND not
+// explicitly disabled. Set SCREEN_CONTROL=off to force view-only.
+const controlEnabled = controller.available && process.env.SCREEN_CONTROL !== "off";
 const watcher = createWatcher({
   getLatestFrame: () => share && share.getLatestFrame(),
   broadcast: (obj) => share && share.broadcastJSON(obj),
@@ -59,6 +64,12 @@ share = attachScreenShare(server, {
       );
     } else if (msg && msg.type === "clear-session") {
       watcher.clearSession(broadcastJSON);
+    } else if (msg && msg.type === "input") {
+      // Keyboard/mouse control from the viewer. Ignored if control is off.
+      if (controlEnabled) controller.handle(msg);
+    } else if (msg && msg.type === "hello") {
+      // Page asks whether control is available, to show/hide the toggle.
+      broadcastJSON({ type: "capabilities", control: controlEnabled });
     }
   },
 });
@@ -69,6 +80,7 @@ server.listen(PORT, "0.0.0.0", async () => {
   console.log(`  From other devices: http://<this-computer-ip>:${PORT}/screen`);
   console.log(`  (over Tailscale, use this machine's 100.x.y.z address)`);
   console.log(`  Model for auto-notes: ${process.env.SCREEN_MODEL || "claude-opus-5-5"}`);
+  console.log(`  Remote control: ${controlEnabled ? "ENABLED (keyboard + mouse)" : "off (view-only)"}`);
   try {
     const b = await brain.reload();
     console.log(`  Brain: ${b.files} file(s), ${b.chars} chars of reference notes loaded.\n`);
